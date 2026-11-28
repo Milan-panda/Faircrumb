@@ -2,28 +2,49 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-const mock = vi.hoisted(() => ({ ledger: {} as any, personal: vi.fn(), group: vi.fn() }));
+const mock = vi.hoisted(() => ({ ledger: {} as any, rpc: vi.fn(), respond: vi.fn(), retry: vi.fn() }));
 vi.mock('../src/lib/store', () => ({ useLedger: () => mock.ledger }));
+vi.mock('../src/lib/supabase', () => ({ supabase: { rpc: mock.rpc } }));
 vi.mock('../src/lib/admin', () => ({ useAdminAccess: () => ({ allowed: false }) }));
-vi.mock('../src/lib/notifications',()=>({useNotifications:()=>({feed:{items:[],unread:0},loading:false,error:'',markRead:vi.fn(),retry:vi.fn()})}));
+vi.mock('../src/lib/notifications', () => ({ useNotifications: () => ({ feed: { items: [], unread: 0 }, loading: false, error: '', retry: mock.retry }) }));
 import App from '../src/App';
+
 let root: Root, host: HTMLDivElement;
 const token = 'a'.repeat(48);
-beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); localStorage.clear(); vi.resetAllMocks(); history.replaceState(null, '', '/'); mock.ledger = { ready: true, profile: null, groups: [], demo: false, online: true, pending: [], security: { checking: false, email: '', pendingEmail: '', hasPassword: false }, error: '', acceptPersonalInvitation: mock.personal, acceptGroupInvitation: mock.group }; host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
-afterEach(async () => { await act(async () => root.unmount()); host.remove(); history.replaceState(null, '', '/'); });
-it('keeps a new group invite recipient on normal onboarding without signing in automatically', async () => {
-  history.replaceState(null, '', '/#group-invite=' + token); await act(async () => root.render(<App />));
-  expect(host.textContent).toContain('Create your account or sign in below'); expect(mock.group).not.toHaveBeenCalled(); expect(mock.personal).not.toHaveBeenCalled();
+beforeEach(() => {
+  Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+  localStorage.clear();
+  vi.resetAllMocks();
+  history.replaceState(null, '', '/#group-invite=' + token);
+  mock.ledger = { ready: true, profile: null, groups: [], demo: false, online: true, pending: [], security: { checking: false, email: '', pendingEmail: '', hasPassword: false }, error: '', respondToInvitation: mock.respond };
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
 });
-it('joins an existing account directly and clears the invitation fragment', async () => {
-  history.replaceState(null, '', '/#group-invite=' + token); mock.ledger.profile = { id: 'existing', name: 'Milan' }; mock.group.mockResolvedValue(null);
-  await act(async () => root.render(<App />)); expect(mock.group).toHaveBeenCalledWith(token); expect(location.hash).toBe('');
+afterEach(async () => {
+  await act(async () => root.unmount());
+  host.remove();
+  history.replaceState(null, '', '/');
 });
-it('attempts personal claim automatically and exposes errors without showing a claim-token form', async () => {
-  history.replaceState(null, '', '/#person-invite=' + token); mock.personal.mockRejectedValue(new Error('This invitation was used, revoked, or expired'));
-  await act(async () => root.render(<App />)); expect(mock.personal).toHaveBeenCalledWith(token); expect(host.textContent).toContain('used, revoked, or expired'); expect(host.querySelector('input')).toBeNull();
-  const retry = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Try again')!; await act(async () => retry.click()); expect(mock.personal).toHaveBeenCalledTimes(2);
+
+it('asks signed-out recipients for email and password before looking up the link', async () => {
+  await act(async () => root.render(<App />));
+  expect(host.textContent).toContain('using the email this group invitation was sent to');
+  expect(host.querySelector('input[type=email]')).toBeTruthy();
+  expect(host.querySelector('input[type=password]')).toBeTruthy();
+  expect(mock.rpc).not.toHaveBeenCalled();
 });
-it('waits offline without attempting to consume the personal invitation', async () => {
-  history.replaceState(null, '', '/#person-invite=' + token); mock.ledger.online = false; await act(async () => root.render(<App />)); expect(host.textContent).toContain('Connect to the internet'); expect(mock.personal).not.toHaveBeenCalled();
+
+it('previews the invitation and joins only after the recipient accepts', async () => {
+  mock.ledger.profile = { id: 'recipient', name: 'Recipient' };
+  mock.rpc.mockResolvedValue({ data: { id: 'invite', groupId: 'trip', inviterName: 'Alex', groupName: 'Trip', accepted: false }, error: null });
+  mock.respond.mockResolvedValue('trip');
+  await act(async () => root.render(<App />));
+  expect(mock.rpc).toHaveBeenCalledWith('open_email_invite', { p_token: token });
+  expect(host.textContent).toContain('Invitation to Trip');
+  expect(mock.respond).not.toHaveBeenCalled();
+  const accept = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Accept invitation')!;
+  await act(async () => accept.click());
+  expect(mock.respond).toHaveBeenCalledWith('invite', true);
+  expect(location.hash).toBe('');
 });

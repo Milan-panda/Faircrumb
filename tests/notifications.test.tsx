@@ -9,7 +9,8 @@ import NotificationsPage from '../src/NotificationsPage';
 let root: Root, host: HTMLDivElement, controller: NotificationController;
 const note = { id: 'one', group_id: 'group', expense_id: 'bill', actor_name: 'Priya', group_name: 'Goa', description: 'Dinner', amount: 12000, share: 6000, created_at: '2026-10-25T12:00:00Z', read_at: null };
 const open = vi.fn();
-function Harness({ id = 'me', online = true, demo = false }: { id?: string; online?: boolean; demo?: boolean }) { controller = useNotifications(id, demo, online); return <NotificationsPage controller={controller} online={online} demo={demo} open={open} />; }
+const respond = vi.fn();
+function Harness({ id = 'me', online = true, demo = false }: { id?: string; online?: boolean; demo?: boolean }) { controller = useNotifications(id, demo, online); return <NotificationsPage controller={controller} online={online} demo={demo} open={open} respond={respond} />; }
 beforeEach(() => { Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true }); vi.clearAllMocks(); api.listener = null; vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true); api.rpc.mockResolvedValue({ data: { items: [note], unread: 1 }, error: null }); host = document.createElement('div'); document.body.append(host); root = createRoot(host); });
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); vi.restoreAllMocks(); });
 it('loads unread expenses, refreshes live, and marks read through the backend', async () => {
@@ -34,4 +35,14 @@ it('shows offline and demo states without requesting a feed', async () => {
 it('shows feed errors and supports retry', async () => {
   api.rpc.mockResolvedValueOnce({ data: null, error: new Error('Unable to load updates') }); await act(async () => root.render(<Harness />)); expect(host.textContent).toContain('Unable to load updates');
   await act(async () => controller.retry()); expect(host.textContent).toContain('Priya added Dinner');
+});
+
+it('offers accept and decline for invitations fetched without opening a link', async () => {
+  api.rpc.mockResolvedValue({ data: { items: [], unread: 0, invites: [{ id: 'invite', groupName: 'Goa trip', inviterName: 'Priya' }] }, error: null });
+  await act(async () => root.render(<Harness />));
+  expect(host.textContent).toContain('Goa trip');
+  const buttons = Array.from(host.querySelectorAll('button'));
+  await act(async () => buttons.find(b => b.textContent === 'Decline')!.click());
+  await act(async () => buttons.find(b => b.textContent === 'Accept invitation')!.click());
+  expect(respond.mock.calls).toEqual([['invite', false], ['invite', true]]);
 });

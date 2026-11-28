@@ -14,12 +14,17 @@ function checkAuthError(error: { message: string; code?: string } | null) {
 }
 
 
-export async function setAccountPassword(auth: SupabaseClient['auth'], username: string, password: string, recoveryEmail?: string) {
-  const normalized = username.trim().toLowerCase().replace(/^@/, '');
-  if (!/^[a-z0-9_]{3,24}$/.test(normalized)) throw new Error('Your profile has an invalid username. Reload your profile before setting a password.');
+export function normalizeAccountEmail(input: string) {
+  const email = input.trim().toLowerCase();
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.endsWith('.internal')) {
+    throw new Error('Enter a real email address you can access.');
+  }
+  return email;
+}
+
+export async function setAccountPassword(auth: SupabaseClient['auth'], password: string, recoveryEmail?: string) {
   if (password.length < 12) throw new Error('Use a password with at least 12 characters.');
-  const requestedEmail = recoveryEmail?.trim().toLowerCase();
-  if (requestedEmail && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(requestedEmail) || requestedEmail.endsWith('.internal'))) throw new Error('Enter a real email address you can access.');
+  const requestedEmail = recoveryEmail?.trim() ? normalizeAccountEmail(recoveryEmail) : undefined;
   const { data, error } = await auth.getUser();
   if (error) throw error;
   if (!data.user) throw new Error('Your session expired. Keep this page open and reconnect before setting a password.');

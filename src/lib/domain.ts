@@ -1,7 +1,7 @@
 export type Member = {
   id: string;
   name: string;
-  username: string;
+  username?: string | null;
   ghost?: boolean;
   upi?: string;
 };

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './supabase';
-import { acceptPersonInvite, inviteRpc, readInviteLink, type GroupAcceptance } from './invites';
+import { inviteRpc, readInviteLink, type GroupAcceptance } from './invites';
 import { initialSecurity } from './account-security';
-import { setAccountPassword } from './password';
+import { normalizeAccountEmail, setAccountPassword } from './password';
 import { demoGroups, demoProfile } from './demo';
 import type { Group, Profile } from './domain';
 type Snapshot = {
@@ -57,9 +57,11 @@ export function useLedger() {
               apply(cached, false);
             if (!navigator.onLine && cached)
               return;
-            const { data: p, error: e } = await supabase.rpc('my_profile');
-            if (e)
-              throw e;
+            let { data: p, error: e } = await supabase.rpc('my_profile');
+            if (!p && !e && !data.session.user.is_anonymous) {
+              ({ data: p, error: e } = await supabase.rpc('ensure_email_profile'));
+            }
+            if (e) throw e;
             if (p && alive) {
               localStorage.setItem(`splitfree-auth-${data.session.user.id}`, JSON.stringify(p));
               if (!cached)
@@ -213,48 +215,48 @@ export function useLedger() {
     const target = cached && cached.revision > remote.revision ? cached : remote;
     publish({ ...current, groups: [target, ...current.groups.filter(g => g.id !== id)] }); return target;
   }, [publish]);
-  const acceptPersonalInvitation = useCallback(async (token: string) => {
-    const result = await acceptPersonInvite(token);
-    localStorage.removeItem('splitfree-mode');
-    try { localStorage.setItem(`splitfree-auth-${result.authId}`, JSON.stringify(result.profile)); } catch {/* The ledger cache reports storage failures separately. */ }
-    apply(result.profile, false); await refresh(); return result.groupId;
-  }, [apply, refresh]);
-  const acceptGroupInvitation = useCallback(async (token: string) => {
-    if (!state.current.profile || state.current.demo) throw new Error('Create an account or sign in before joining this group.');
-    const result = await inviteRpc<GroupAcceptance>('accept_group_invite', { p_token: token });
+  const respondToInvitation = useCallback(async (id: string, accept: boolean) => {
+    const before = state.current;
+    if (!before.profile || before.demo) throw new Error('Sign in before responding to an invitation.');
+    const result = await inviteRpc<GroupAcceptance | null>('respond_email_invite', { p_invite: id, p_accept: accept });
     const current = state.current;
-    if (!current.pending.includes(result.groupId)) publish({ ...current, groups: [result.group, ...current.groups.filter(g => g.id !== result.groupId)] });
-    return result.groupId;
+    if (result && current.profile?.id === before.profile.id && !current.demo && !current.pending.includes(result.groupId)) {
+      const existing = current.groups.find(g => g.id === result.groupId);
+      if (!existing || existing.revision <= result.group.revision) {
+        publish({ ...current, groups: [result.group, ...current.groups.filter(g => g.id !== result.groupId)] });
+      }
+    }
+    return result?.groupId;
   }, [publish]);
-  async function onboard(name: string, username: string, claim: string, password: string, login: boolean) {
-    if (!supabase)
-      throw new Error('Connect Supabase using .env.local to create an account. You can explore the demo now.'); if (login) {
-        const { error } = await supabase.auth.signInWithPassword({ email: username.includes('@') ? username.trim().toLowerCase() : `${username}@splitfree.internal`, password });
-        if (error)
-          throw error;
-      }
-    else {
-      const { data } = await supabase.auth.getSession();
-      if (!data.session) {
-        const { error } = await supabase.auth.signInAnonymously();
-        if (error)
-          throw error;
-      }
-      const { error } = await supabase.rpc('register_profile', { p_name: name, p_username: username, p_claim: claim || null });
-      if (error)
-        throw error;
-    } const { data: p, error } = await supabase.rpc('my_profile'); if (error)
-      throw error; if (!p)
-      throw new Error('This account has no profile.'); const { data: sessionData } = await supabase.auth.getSession(); if (sessionData.session)
-      localStorage.setItem(`splitfree-auth-${sessionData.session.user.id}`, JSON.stringify(p)); localStorage.removeItem('splitfree-mode'); apply(p, false);
+  async function onboard(name: string, emailInput: string, password: string, login: boolean) {
+    if (!supabase) throw new Error('Connect Supabase to create an account.');
+    const email = normalizeAccountEmail(emailInput);
+    if (!login && (!name || name.length > 60)) throw new Error('Enter a name between 1 and 60 characters.');
+    if (!login && password.length < 12) throw new Error('Use a password with at least 12 characters.');
+    const result = login
+      ? await supabase.auth.signInWithPassword({ email, password })
+      : await supabase.auth.signUp({ email, password, options: {
+          data: { display_name: name },
+          emailRedirectTo: window.location.origin + window.location.pathname,
+        } });
+    if (result.error) throw result.error;
+    if (!result.data?.session && !login) return 'confirm-email';
+    const { data: p, error } = await supabase.rpc('ensure_email_profile');
+    if (error) throw error;
+    if (!p) throw new Error('This account has no profile.');
+    const user = result.data?.session?.user;
+    if (user) localStorage.setItem(`splitfree-auth-${user.id}`, JSON.stringify(p));
+    localStorage.removeItem('splitfree-mode');
+    apply(p, false);
+    return 'signed-in';
   }
-  async function updateProfile(name: string, upi: string, password: string, email?: string) {
+  async function updateProfile(name: string, upi: string, password: string, email?: string, username?: string) {
     const current = state.current; if (!current.profile)
       return; if (!current.demo && current.pending.length)
       throw new Error('Sync pending expenses before updating your profile.'); if (!current.demo) {
         if (password) {
           try {
-            const user = await setAccountPassword(supabase!.auth, current.profile.username, password, email);
+            const user = await setAccountPassword(supabase!.auth, password, email);
             securityVersion.current++;
             setSecurity({ checking: false, email: user.email || '', pendingEmail: user.new_email || '', emailConfirmed: !!user.email_confirmed_at, hasPassword: true, error: '' });
           } catch (e) { await refreshAccount(); throw e; }
@@ -262,22 +264,13 @@ export function useLedger() {
           // password state even if the subsequent display-name/UPI write fails.
           publish({ ...state.current, profile: { ...state.current.profile!, hasPassword: true } });
         }
-        const { error } = await supabase!.rpc('update_profile', { p_name: name, p_upi: upi });
+        const { error } = username === undefined
+          ? await supabase!.rpc('update_profile', { p_name: name, p_upi: upi })
+          : await supabase!.rpc('update_email_profile', { p_name: name, p_upi: upi, p_username: username });
         if (error)
           throw error;
         await refresh();
-      } const updated = { ...current.profile, name, upi, hasPassword: current.profile.hasPassword || (!current.demo && !!password) }; publish({ ...state.current, profile: updated, groups: state.current.groups.map(g => ({ ...g, members: g.members.map(m => m.id === updated.id ? updated : m) })) });
-  }
-  async function addFriend(username: string, name: string) {
-    if (state.current.demo) {
-      if (!name)
-        throw new Error('Enter a name for your demo friend.');
-      return { member: { id: crypto.randomUUID(), username, name, ghost: true }, claim: 'demo-only-' + crypto.randomUUID() };
-    } const { data, error } = await supabase!.rpc('find_or_create_friend', { p_username: username, p_name: name }); if (error)
-      throw error; return data as {
-        member: Profile;
-        claim: string | null;
-      };
+      } const updated = { ...current.profile, name, upi, username: username === undefined ? current.profile.username : username || null, hasPassword: current.profile.hasPassword || (!current.demo && !!password) }; publish({ ...state.current, profile: updated, groups: state.current.groups.map(g => ({ ...g, members: g.members.map(m => m.id === updated.id ? updated : m) })) });
   }
   async function uploadReceipt(group: Group, file: File) {
     if (!supabase || state.current.demo || !navigator.onLine)
@@ -304,5 +297,5 @@ export function useLedger() {
       return; const { data, error } = await supabase.from('ledger_groups').select('document,revision'); if (error)
       throw error; publish({ ...state.current, pending: [], groups: (data || []).map(r => ({ ...r.document, revision: r.revision })) }); setError('');
   }
-  return { profile, groups, fetchNotificationGroup, acceptPersonalInvitation, acceptGroupInvitation, security, refreshAccount, demo, ready, online, pending, error, setError, commit, onboard, updateProfile, addFriend, uploadReceipt, signOut, reloadCloud, sync, startDemo: () => { localStorage.setItem('splitfree-mode', 'demo'); apply(demoProfile, true); } };
+  return { profile, groups, fetchNotificationGroup, respondToInvitation, security, refreshAccount, demo, ready, online, pending, error, setError, commit, onboard, updateProfile, uploadReceipt, signOut, reloadCloud, sync, startDemo: () => { localStorage.setItem('splitfree-mode', 'demo'); apply(demoProfile, true); } };
 }

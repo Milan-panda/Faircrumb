@@ -13,53 +13,52 @@ function fixture() {
   });
   return { auth: { getUser, updateUser } as unknown as SupabaseClient['auth'], getUser, updateUser, setUser: (next: typeof permanent) => { user = next; } };
 }
-describe('username password setup', () => {
+describe('email password setup', () => {
   it('links the email before setting the first password, retaining the same account', async () => {
     const f = fixture();
-    const result = await setAccountPassword(f.auth, '@Milan', 'a-long-private-password', 'milan@mail.com');
+    const result = await setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com');
     expect(f.updateUser.mock.calls.map(([attributes]) => attributes)).toEqual([{ email: 'milan@mail.com' }, { password: 'a-long-private-password' }]);
     expect(f.getUser).toHaveBeenCalledTimes(2);
     expect(result.id).toBe(anonymous.id);
   });
   it('does not change email when updating an existing password or retrying after linking', async () => {
     const f = fixture(); f.setUser(permanent);
-    await setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@mail.com');
+    await setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com');
     expect(f.updateUser).toHaveBeenCalledExactlyOnceWith({ password: 'a-long-private-password' });
   });
   it('stops before the password step when email confirmation is still pending', async () => {
     const f = fixture();
     f.updateUser.mockImplementationOnce(async () => ({ data: { user: anonymous }, error: null }));
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@mail.com')).rejects.toThrow('Confirm your email');
+    await expect(setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com')).rejects.toThrow('Confirm your email');
     expect(f.updateUser).toHaveBeenCalledTimes(1);
   });
   it('retains the original Auth error and supports retry after a failed password write', async () => {
     const f = fixture(); const error = new Error('Password is too common');
     f.updateUser.mockImplementationOnce(async () => { f.setUser(permanent); return { data: { user: permanent }, error: null }; });
     f.updateUser.mockRejectedValueOnce(error);
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@mail.com')).rejects.toBe(error);
-    await setAccountPassword(f.auth, 'milan', 'another-long-password', 'milan@mail.com');
+    await expect(setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com')).rejects.toBe(error);
+    await setAccountPassword(f.auth, 'another-long-password', 'milan@mail.com');
     expect(f.updateUser.mock.calls[2][0]).toEqual({ password: 'another-long-password' });
   });
   it('never overwrites an unrelated existing email', async () => {
     const f = fixture(); f.setUser({ ...permanent, email: 'real@personal.com' });
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@mail.com')).rejects.toThrow('different sign-in email');
+    await expect(setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com')).rejects.toThrow('different sign-in email');
     expect(f.updateUser).not.toHaveBeenCalled();
   });
   it('rejects invalid local input before any Auth mutation', async () => {
     const f = fixture();
-    await expect(setAccountPassword(f.auth, '', 'a-long-private-password')).rejects.toThrow('username');
-    await expect(setAccountPassword(f.auth, 'milan', 'short')).rejects.toThrow('12 characters');
+    await expect(setAccountPassword(f.auth, 'short')).rejects.toThrow('12 characters');
     expect(f.updateUser).not.toHaveBeenCalled();
   });
   it('requires a real email for a new anonymous account', async () => {
     const f = fixture();
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password')).rejects.toThrow('Enter an email');
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@splitfree.internal')).rejects.toThrow('real email');
+    await expect(setAccountPassword(f.auth, 'a-long-private-password')).rejects.toThrow('Enter an email');
+    await expect(setAccountPassword(f.auth, 'a-long-private-password', 'milan@splitfree.internal')).rejects.toThrow('real email');
     expect(f.updateUser).not.toHaveBeenCalled();
   });
   it('can update an already linked email account without inventing a username alias', async () => {
     const f = fixture(); f.setUser(permanent);
-    await setAccountPassword(f.auth, 'milan', 'a-long-private-password');
+    await setAccountPassword(f.auth, 'a-long-private-password');
     expect(f.updateUser).toHaveBeenCalledExactlyOnceWith({ password: 'a-long-private-password' });
   });
 
@@ -68,13 +67,13 @@ describe('username password setup', () => {
     // The client returns Auth errors in its result rather than throwing them.
     f.updateUser.mockReset();
     f.updateUser.mockResolvedValueOnce({ data: { user: anonymous }, error: Object.assign(new Error('email rate limit exceeded'), { code: 'over_email_send_rate_limit' }) } as never);
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@mail.com')).rejects.toBeInstanceOf(AuthEmailRateLimited);
+    await expect(setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com')).rejects.toBeInstanceOf(AuthEmailRateLimited);
     expect(f.updateUser).toHaveBeenCalledTimes(1);
   });
   it('does not resend an email that is already awaiting confirmation', async () => {
     const f = fixture();
     f.getUser.mockResolvedValue({ data: { user: { ...anonymous, new_email: 'milan@mail.com' } }, error: null } as never);
-    await expect(setAccountPassword(f.auth, 'milan', 'a-long-private-password', 'milan@mail.com')).rejects.toThrow('Confirm your email');
+    await expect(setAccountPassword(f.auth, 'a-long-private-password', 'milan@mail.com')).rejects.toThrow('Confirm your email');
     expect(f.updateUser).not.toHaveBeenCalled();
   });
 

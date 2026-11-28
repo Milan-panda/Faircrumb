@@ -4,8 +4,8 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { useLedger } from '../src/lib/store';
 import type { Group, Profile } from '../src/lib/domain';
-const mocks = vi.hoisted(() => ({ rpc: vi.fn(), select: vi.fn(), getSession: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), signInWithPassword: vi.fn(), onAuthStateChange: vi.fn() }));
-vi.mock('../src/lib/supabase', () => ({ supabase: { rpc: mocks.rpc, from: () => ({ select: mocks.select }), auth: { onAuthStateChange: mocks.onAuthStateChange, getSession: mocks.getSession, getUser: mocks.getUser, updateUser: mocks.updateUser, signInWithPassword: mocks.signInWithPassword }, channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => Promise.resolve() } }));
+const mocks = vi.hoisted(() => ({ rpc: vi.fn(), select: vi.fn(), getSession: vi.fn(), getUser: vi.fn(), updateUser: vi.fn(), signInWithPassword: vi.fn(), signUp: vi.fn(), onAuthStateChange: vi.fn() }));
+vi.mock('../src/lib/supabase', () => ({ supabase: { rpc: mocks.rpc, from: () => ({ select: mocks.select }), auth: { onAuthStateChange: mocks.onAuthStateChange, getSession: mocks.getSession, getUser: mocks.getUser, updateUser: mocks.updateUser, signInWithPassword: mocks.signInWithPassword, signUp: mocks.signUp }, channel: () => ({ on() { return this; }, subscribe() { return this; } }), removeChannel: () => Promise.resolve() } }));
 const me: Profile = { id: 'me', name: 'Me', username: 'myname' };
 const group: Group = { id: 'g', name: 'Trip', category: 'trip', currency: 'INR', revision: 0, members: [me], expenses: [], audit: [] };
 let ledger: ReturnType<typeof useLedger>;
@@ -21,7 +21,7 @@ beforeEach(() => {
   mocks.getUser.mockResolvedValue({ data: { user: { id: 'auth-me', email: '', is_anonymous: true } }, error: null });
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   mocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'auth-me' } } }, error: null });
-  mocks.rpc.mockImplementation(async (name: string) => ({ data: name === 'my_profile' ? me : 1, error: null }));
+  mocks.rpc.mockImplementation(async (name: string) => ({ data: ['my_profile', 'ensure_email_profile'].includes(name) ? me : 1, error: null }));
   mocks.select.mockResolvedValue({ data: [], error: null });
   localStorage.setItem('splitfree-auth-auth-me', JSON.stringify(me));
   localStorage.setItem('splitfree-me-v1', JSON.stringify({ profile: me, groups: [group], pending: [] }));
@@ -103,8 +103,28 @@ describe('offline and synchronization', () => {
 
   it('signs in with the real email without appending the synthetic domain', async () => {
     mocks.signInWithPassword.mockResolvedValue({ error: null }); await mount();
-    await act(async () => ledger.onboard('', 'milan@mail.com', '', 'a-long-private-password', true));
+    await act(async () => ledger.onboard('', 'milan@mail.com', 'a-long-private-password', true));
     expect(mocks.signInWithPassword).toHaveBeenCalledWith({ email: 'milan@mail.com', password: 'a-long-private-password' });
+  });
+
+  it('creates an account with email and password and waits for confirmation before provisioning', async () => {
+    mocks.signUp.mockResolvedValue({ data: { session: null }, error: null });
+    await mount();
+    await act(async () => {
+      await expect(ledger.onboard('New User', ' NEW@example.com ', 'a-long-private-password', false)).resolves.toBe('confirm-email');
+    });
+    expect(mocks.signUp).toHaveBeenCalledWith({
+      email: 'new@example.com', password: 'a-long-private-password',
+      options: { data: { display_name: 'New User' }, emailRedirectTo: window.location.origin + window.location.pathname },
+    });
+    expect(mocks.rpc.mock.calls.some(([name]) => name === 'ensure_email_profile')).toBe(false);
+  });
+
+  it('rejects username and internal alias sign-in without calling Auth', async () => {
+    await mount();
+    await expect(ledger.onboard('', 'milan', 'a-long-private-password', true)).rejects.toThrow('real email');
+    await expect(ledger.onboard('', 'milan@splitfree.internal', 'a-long-private-password', true)).rejects.toThrow('real email');
+    expect(mocks.signInWithPassword).not.toHaveBeenCalled();
   });
 
 });

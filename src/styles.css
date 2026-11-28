@@ -2431,7 +2431,7 @@ strong {
     background:transparent;
     color:var(--text-tertiary);
     font-size:8px;
-    min-width:55px
+    min-width:44px
   }
   .bottom-nav>button.active {
     color:var(--accent)

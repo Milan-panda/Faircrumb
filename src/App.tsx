@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, ArrowDownLeft, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Cloud, Download, FolderHeart, Home, Eye, EyeOff, Leaf, Link, LogOut, Menu, Plus, Search, Settings, ShieldCheck, Sparkles, Users, Wallet, WifiOff, X } from 'lucide-react';
+import { Bell, ArrowDownLeft, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Cloud, Download, FolderHeart, Home, Leaf, Link, LogOut, Menu, Plus, Search, Settings, ShieldCheck, Sparkles, Users, Wallet, WifiOff, X } from 'lucide-react';
 import { registerSW } from './lib/pwa';
 import { usePwaInstall, type InstallController } from './lib/install';
 import { InstallButton, InstallPromotion } from './InstallApp';
@@ -10,28 +10,30 @@ const AdminPage = lazy(() => import('./AdminPage'));
 import { useAdminAccess } from './lib/admin';
 import { useLedger } from './lib/store';
 import { ThemeToggle, ThemeSettings } from './ThemeControls';
-import { Avatar, Amount, Empty, Field, Modal } from './components';
+import { Avatar, Amount, Empty, Field, Modal, PasswordInput } from './components';
 import ExpenseForm from './ExpenseForm';
 import SplitDefaults from './SplitDefaults';
 import NotificationsPage from './NotificationsPage';
+const PersonalSpending = lazy(() => import('./PersonalSpending'));
 import { useNotifications } from './lib/notifications';
-import InvitePanel, { ShareInvite } from './InvitePanel';
-import { readInviteLink, clearInviteLink, createPersonInvite, type CreatedInvite } from './lib/invites';
+import InvitePanel from './InvitePanel';
+import { readInviteLink, clearInviteLink, inviteRpc, type GroupInvite } from './lib/invites';
 import SettlementCard from './SettlementCard';
 import { balances, categories, categoryIcons, debts, exportCsv, lensAmount, money, localDate, restorableExpense, uid, type Expense, type Group, type Audit, type Member } from './lib/domain';
-type Page = 'overview' | 'groups' | 'friends' | 'activity' | 'analytics' | 'settings' | 'admin' | 'notifications';
-type Dialog = 'expense' | 'group' | 'member' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | null;
+type Page = 'personal' | 'overview' | 'groups' | 'friends' | 'activity' | 'analytics' | 'settings' | 'admin' | 'notifications';
+type Dialog = 'expense' | 'group' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | null;
 const groupSymbols: Record<string, string> = { trip: '🏖️', home: '🪴', food: '☕', couple: '💛', other: '✨' };
 const navItems: {
   id: Page;
   label: string;
   icon: typeof Home;
-}[] = [{ id: 'overview', label: 'Overview', icon: Home }, { id: 'groups', label: 'Your groups', icon: FolderHeart }, { id: 'friends', label: 'Friends', icon: Users }, { id: 'activity', label: 'Activity', icon: Clock3 }, { id: 'analytics', label: 'Insights', icon: BarChart3 }];
+}[] = [{ id: 'overview', label: 'Overview', icon: Home }, { id: 'personal', label: 'Personal', icon: Wallet }, { id: 'groups', label: 'Your groups', icon: FolderHeart }, { id: 'friends', label: 'Friends', icon: Users }, { id: 'activity', label: 'Activity', icon: Clock3 }, { id: 'analytics', label: 'Insights', icon: BarChart3 }];
 function download(name: string, text: string, type = 'text/csv') { const url = URL.createObjectURL(new Blob([text], { type })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 export default function App() {
   const ledger = useLedger();
   const { profile, groups, demo, online, pending } = ledger;
   const notifications = useNotifications(profile?.id, demo, online);
+  const unread = notifications.feed.unread + (notifications.feed.invites?.length ?? 0);
   const admin = useAdminAccess(profile?.id, demo);
   const [page, setPage] = useState<Page>(() => new URLSearchParams(window.location.search).get('account') === 'setup' ? 'settings' : 'overview');
   const [active, setActive] = useState<string | null>(null);
@@ -49,16 +51,41 @@ export default function App() {
   const [period, setPeriod] = useState('all');
   const install = usePwaInstall();
   const [incoming, setIncoming] = useState(readInviteLink);
-  const [inviteError, setInviteError] = useState('');
+  const [inviteLookup, setInviteLookup] = useState<{ token: string; owner: string; invite?: GroupInvite; error?: string } | null>(null);
+  const [responding, setResponding] = useState(false);
+  const [responseError, setResponseError] = useState('');
   const [inviteAttempt, setInviteAttempt] = useState(0);
-  const groupInviteReady = incoming?.kind !== 'group' || !!profile && !demo;
   useEffect(() => {
-    if (!ledger.ready || !incoming || !online || !groupInviteReady) return;
-    let active = true; setInviteError('');
-    const task = incoming.kind === 'person' ? ledger.acceptPersonalInvitation(incoming.token) : ledger.acceptGroupInvitation(incoming.token);
-    void task.then(groupId => { if (!active) return; clearInviteLink(); setIncoming(null); setPage(groupId ? 'groups' : 'overview'); setActive(groupId); setToast(incoming.kind === 'person' ? 'Your profile is ready. Welcome to faircrumb.' : 'You joined the group.'); }).catch(e => { if (active) setInviteError(e.message); });
+    const readLink = () => setIncoming(readInviteLink());
+    window.addEventListener('hashchange', readLink);
+    return () => window.removeEventListener('hashchange', readLink);
+  }, []);
+  useEffect(() => {
+    const owner = profile?.id;
+    if (!incoming || !owner || demo || !online) return;
+    let active = true;
+    void inviteRpc<GroupInvite>('open_email_invite', { p_token: incoming })
+      .then(invite => { if (active) setInviteLookup({ token: incoming, owner, invite }); })
+      .catch(e => { if (active) setInviteLookup({ token: incoming, owner, error: e.message }); });
     return () => { active = false; };
-  }, [ledger.ready, incoming, online, groupInviteReady, inviteAttempt, ledger.acceptPersonalInvitation, ledger.acceptGroupInvitation]);
+  }, [incoming, profile?.id, demo, online, inviteAttempt]);
+
+  function dismissInvite() {
+    clearInviteLink();
+    setIncoming(null);
+    setInviteLookup(null);
+    setResponseError('');
+  }
+
+  async function respondToInvite(id: string, accept: boolean) {
+    const groupId = await ledger.respondToInvitation(id, accept);
+    notifications.retry();
+    if (groupId) {
+      setPage('groups');
+      setActive(groupId);
+    }
+    setToast(accept ? 'You joined the group.' : 'Invitation declined.');
+  }
 
   const [update, setUpdate] = useState<((reload?: boolean) => Promise<void>) | null>(null);
   useEffect(() => {
@@ -118,13 +145,35 @@ export default function App() {
       </span>
       <p>Making room for the good stuff…</p>
     </div>;
-  if (incoming?.kind === 'person' || (incoming?.kind === 'group' && profile && !demo)) return <main className="invite-landing">
-    <img src="/icon.svg" width="56" height="56" alt="faircrumb" />
-    <h1>{incoming.kind === 'person' ? 'Your faircrumb invitation' : 'Joining your group'}</h1>
-    <p>{!online ? 'Connect to the internet to accept this invitation.' : inviteError || 'Getting your invitation ready…'}</p>{inviteError && <button type="button" className="button primary" onClick={() => setInviteAttempt(a => a + 1)}>Try again</button>}<button type="button" className="text-button" onClick={() => { clearInviteLink(); setIncoming(null); }}>Continue without this invitation</button>
-  </main>;
+  if (incoming && profile && !demo) {
+    const { invite, error } = inviteLookup?.token === incoming && inviteLookup.owner === profile.id ? inviteLookup : {};
+    return <main className="invite-landing">
+      <img src="/icon.svg" width="56" height="56" alt="faircrumb" />
+      <h1>{invite ? `Invitation to ${invite.groupName}` : 'Group invitation'}</h1>
+      <p>{!online ? 'Connect to the internet to respond to this invitation.' : error || (invite ? `Invited by ${invite.inviterName}` : 'Loading invitation…')}</p>
+      {responseError && <p className="form-error" role="alert">{responseError}</p>}
+      {error && <div className="row">
+        <button type="button" className="button" onClick={() => { setInviteLookup(null); setInviteAttempt(a => a + 1); }}>Try again</button>
+        <button type="button" className="text-button" disabled={responding} onClick={() => {
+          setResponding(true);
+          void ledger.signOut().then(() => { setInviteLookup(null); setResponseError(''); })
+            .catch(e => setResponseError(e.message)).finally(() => setResponding(false));
+        }}>Switch account</button>
+      </div>}
+      {invite && online && <div className="row">
+        {(invite.accepted ? [true] : [true, false]).map(accept => <button key={String(accept)} type="button"
+          className={accept ? 'button primary' : 'button'} disabled={responding} onClick={() => {
+            setResponding(true);
+            setResponseError('');
+            void respondToInvite(invite.id, accept).then(dismissInvite)
+              .catch(e => setResponseError(e.message)).finally(() => setResponding(false));
+          }}>{invite.accepted ? 'Open group' : accept ? 'Accept invitation' : 'Decline'}</button>)}
+      </div>}
+      <button type="button" className="text-button" disabled={responding} onClick={dismissInvite}>Continue to dashboard</button>
+    </main>;
+  }
   if (!profile)
-    return <Onboarding invitation={incoming?.kind === 'group'} onStart={ledger.onboard} demo={ledger.startDemo} error={ledger.error} install={install} />;
+    return <Onboarding invitation={!!incoming} onStart={ledger.onboard} demo={ledger.startDemo} error={ledger.error} install={install} />;
   const greet = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';
   const memberName = (g: Group, id: string) => g.members.find(m => m.id === id)?.name || 'Member';
   const exportData = () => { download('faircrumb-expenses.csv', exportCsv(selectedGroups)); notify('CSV exported. Yours, always.'); };
@@ -168,7 +217,7 @@ export default function App() {
           <Avatar member={profile} />
           <span>
             <strong>{profile.name}</strong>
-            <small>@{profile.username}</small>
+            {profile.username && <small>@{profile.username}</small>}
           </span>
           <ChevronDown size={15} />
         </button>
@@ -186,8 +235,8 @@ export default function App() {
           </span>
         </div>
         <div className="row topbar-actions">
-          <button type="button" className="icon-button notification-bell" aria-label={`Notifications${notifications.feed.unread ? `, ${notifications.feed.unread} unread` : ''}`} onClick={() => navigate('notifications')}>
-            <Bell size={19} />{notifications.feed.unread > 0 && <span className="notification-badge">{notifications.feed.unread > 99 ? '99+' : notifications.feed.unread}</span>}</button>
+          <button type="button" className="icon-button notification-bell" aria-label={`Notifications${unread ? `, ${unread} unread` : ''}`} onClick={() => navigate('notifications')}>
+            <Bell size={19} />{unread > 0 && <span className="notification-badge">{unread > 99 ? '99+' : unread}</span>}</button>
           <ThemeToggle />
           <InstallButton controller={install} compact />
           <span className={`sync-status ${!online ? 'offline' : ''}`}>{!online ? <WifiOff size={14} /> : <Cloud size={15} />}<span>{!online ? 'Offline' : demo ? 'Demo workspace' : pending.length ? `${pending.length} pending` : 'Cloud connected'}</span>
@@ -225,7 +274,9 @@ export default function App() {
       </div>}
       <main id="main" className="main-content" data-view={`${page}:${active || 'all'}`}>
         <div className="view-content" key={`${page}:${active || 'all'}`}>
-          {page === 'notifications' ? <NotificationsPage controller={notifications} online={online} demo={demo} open={async n => {
+          {page === 'personal' ? <Suspense fallback={<p role="status">Opening personal spending…</p>}><PersonalSpending key={profile.id} groups={groups} profileId={profile.id} demo={demo} online={online}
+            openGroupExpense={(target, expense) => { setDetail({ group: target, expense }); setConfirmDelete(false); setDialog('detail'); }} /></Suspense>
+          : page === 'notifications' ? <NotificationsPage controller={notifications} respond={respondToInvite} online={online} demo={demo} open={async n => {
             if (pending.includes(n.group_id)) throw new Error('Sync your pending group changes before opening this update.');
             let target = groups.find(g => g.id === n.group_id);
             if (!demo) target = await ledger.fetchNotificationGroup(n.group_id);
@@ -269,7 +320,7 @@ export default function App() {
                     <Avatar member={other} />
                     <div className="grow">
                       <strong>{other.name}</strong>
-                      <small>@{other.username}{other.ghost ? ' · unclaimed profile' : ''}</small>
+                      {other.username && <small>@{other.username}</small>}
                     </div>
                     <Amount value={d.to === me ? d.amount : -d.amount} />
                     <button type="button" className="button small-button" onClick={() => { setActive(g.id); setDialog('settle'); }}>Settle up</button>
@@ -298,8 +349,6 @@ export default function App() {
               <button type="button" className="back-button" onClick={() => setActive(null)}>
                 <ArrowLeft size={15} /> All groups</button>
               <PageHeading eyebrow={`${group.members.length} PEOPLE · ${group.currency} · ${group.category.toUpperCase()}`} title={group.name} subtitle="The memories are shared. The maths is handled." actions={<>
-                <button type="button" className="button" onClick={() => setDialog('member')}>
-                  <Users size={16} />Add people</button>
                 <button type="button" className="button" onClick={() => setDialog('invite')}>
                   <Link size={16} />Invite</button>
                 <button type="button" className="button primary" onClick={openExpense}>
@@ -470,24 +519,21 @@ export default function App() {
     <nav className="bottom-nav" aria-label="Mobile navigation">{navItems.filter(i => i.id !== 'activity').map(({ id, label, icon: Icon }) => <button type="button" key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)}>
       <Icon size={20} />
       <span>{label === 'Your groups' ? 'Groups' : label}</span>
-    </button>)}<button type="button" className="mobile-add" aria-label="Add expense" onClick={openExpense}>
+    </button>)}{page !== 'personal' && <button type="button" className="mobile-add" aria-label="Add expense" onClick={openExpense}>
         <Plus size={23} />
-      </button>
+      </button>}
     </nav>
     {dialog === 'expense' && <Modal title={editing ? 'Edit expense' : 'Add a shared expense'} close={() => setDialog(null)}>
-      <ExpenseForm key={editing?.id || active || 'new'} groups={groups} initialGroup={active || groups[0]?.id || ''} me={me} existing={editing} onSave={saveExpense} upload={!demo && online ? ledger.uploadReceipt : undefined} />
+      <ExpenseForm key={editing?.id || active || 'new'} groups={groups} initialGroup={(editing && detail?.group.id) || active || groups[0]?.id || ''} me={me} existing={editing} onSave={saveExpense} upload={!demo && online ? ledger.uploadReceipt : undefined} />
     </Modal>}
     {dialog === 'group' && <Modal title="Good things start with a group." close={() => setDialog(null)}>
-      <CreateGroup me={profile} onSave={g => { ledger.commit(g); setActive(g.id); setPage('groups'); setDialog('member'); notify('Your group is ready. Add your people.'); }} />
+      <CreateGroup me={profile} onSave={g => { ledger.commit(g); setActive(g.id); setPage('groups'); setDialog('invite'); notify('Your group is ready. Add your people.'); }} />
     </Modal>}
     {dialog === 'defaults' && group && <Modal title="Your usual split, remembered." close={() => setDialog(null)}>
       <SplitDefaults group={group} save={value => { ledger.commit(audit({ ...group, defaultSplit: value }, 'Updated split defaults', group.name)); setDialog(null); notify('Default split saved for future expenses.'); }} />
     </Modal>}
     {dialog === 'invite' && group && <Modal title="Invite to this group" close={() => setDialog(null)}>
       <InvitePanel groupId={group.id} enabled={!demo && online && !pending.includes(group.id) && group.revision > 0} />
-    </Modal>}
-    {dialog === 'member' && group && <Modal title="Bring your people along." close={() => setDialog(null)}>
-      <AddMember demo={demo} group={group} find={ledger.addFriend} save={member => { ledger.commit(audit({ ...group, members: [...group.members, member] }, 'Added member', member.name)); notify(group.defaultSplit ? `${member.name} is in. Update split defaults to include them.` : `${member.name} is in.`); }} />
     </Modal>}
     {dialog === 'settle' && <Modal title="A clean slate feels good." close={() => setDialog(null)}>
       <p className="modal-intro">Simplified within each group. Record a payment only after the money has been sent.</p>{selectedGroups.some(g => debts(g).length) ? selectedGroups.flatMap(g => debts(g).map(d =>
@@ -512,7 +558,7 @@ export default function App() {
             </span>
           </div>;
         })}</div>{detail.expense.splitType !== 'SETTLEMENT' && <div className="row">
-          <button type="button" className="button grow" onClick={() => { setActive(detail.group.id); setEditing(detail.expense); setDialog('expense'); }}>Edit expense</button>
+          <button type="button" className="button grow" onClick={() => { if (page !== 'personal') setActive(detail.group.id); setEditing(detail.expense); setDialog('expense'); }}>Edit expense</button>
           <button type="button" className="button danger" onClick={() => setConfirmDelete(true)}>Delete</button>
         </div>}{detail.expense.splitType === 'SETTLEMENT' && detail.expense.splits.some(s => s.memberId === me && (s.paid > 0 || s.owed > 0)) && <button type="button" className="button danger full" onClick={() => setConfirmDelete(true)}>Undo payment record</button>}{confirmDelete && <div className="delete-confirm">
           <p>{detail.expense.splitType === 'SETTLEMENT' ? 'Undo this payment record? The debt returns. This does not refund or reverse any real transfer.' : 'Delete this expense? Balances will update. You can restore it from Activity.'}</p>
@@ -522,7 +568,7 @@ export default function App() {
     {dialog === 'help' && <Modal title="A little help." close={() => setDialog(null)}>
       <div className="help-content">
         <h3>Shared expenses, without the strings.</h3>
-        <p>Create a group, add friends by username, and start adding expenses. Choose equal, exact, percentage, shares, or item-based splits.</p>
+        <p>Create a group, invite friends by email, and start adding expenses. Choose equal, exact, percentage, shares, or item-based splits.</p>
         <h4>Actual share vs. out of pocket</h4>
         <p>Your share is what you consumed. Out of pocket is what you paid, including settlements. Personal transfers stay out of consumption charts.</p>
         <h4>Offline & sync</h4>
@@ -554,23 +600,30 @@ function PageHeading({ eyebrow, title, subtitle, actions }: {
 function Onboarding({ onStart, demo, error, install, invitation = false }: {
   invitation?: boolean;
   install: InstallController;
-  onStart: (name: string, user: string, claim: string, password: string, login: boolean) => Promise<void>;
+  onStart: (name: string, email: string, password: string, login: boolean) => Promise<string>;
   demo: () => void;
   error: string;
 }) {
   const [login, setLogin] = useState(false);
   const [name, setName] = useState('');
-  const [user, setUser] = useState('');
-  const [claim, setClaim] = useState('');
+  const [email, setEmail] = useState('');
+  const [confirmation, setConfirmation] = useState('');
   const [password, setPassword] = useState('');
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [issue, setIssue] = useState(error);
+  const [issue, setIssue] = useState('');
   async function submit(e: FormEvent) {
     e.preventDefault();
+    setPasswordVisible(false);
     setBusy(true);
     setIssue('');
     try {
-      await onStart(name.trim(), user.toLowerCase().replace(/^@/, ''), claim, password, login);
+      const result = await onStart(name.trim(), email, password, login);
+      if (result === 'confirm-email') {
+        setLogin(true);
+        setPassword('');
+        setConfirmation('Check your email for a confirmation link. Once verified, you can sign in and respond to group invitations in Notifications.');
+      }
     }
     catch (e) {
       setIssue((e as Error).message);
@@ -615,30 +668,32 @@ function Onboarding({ onStart, demo, error, install, invitation = false }: {
       <div className="welcome-appearance">
         <ThemeToggle />
       </div>
-      <div className="onboarding-card">{invitation && <p className="confirmation-notice">You’ve been invited to a group. Create your account or sign in below to join automatically.</p>}
+      <div className="onboarding-card">{invitation && <p className="confirmation-notice">Sign in or create an account using the email this group invitation was sent to.</p>}
         <InstallPromotion controller={install} />
         <span className="pill">
           <Leaf size={13} /> A LITTLE LESS FRICTION</span>
-        <h2>{login ? 'Welcome back.' : 'Make yourself at home.'}</h2>
-        <p>{login ? 'Your people and your tabs are right where you left them.' : 'A name, a username, and you’re in. No email needed.'}</p>
-        <form className="form-stack" onSubmit={submit}>{!login && <Field label="Your name">
-          <input autoComplete="name" placeholder="Alex Morgan" maxLength={60} required value={name} onChange={e => setName(e.target.value)} />
-        </Field>}<Field label={login ? "Email or legacy username" : "Your username"} hint={login ? "Use the email you added in Settings. Older username-only accounts can still use their username." : "3–24 characters. Letters, numbers, and underscores."}>
-            <div className="username-input">
-              <span>{login ? '↗' : '@'}</span>
-              <input autoComplete="username" pattern={login ? undefined : "@?[a-zA-Z0-9_]{3,24}"} placeholder={login ? "you@example.com" : "alex"} required value={user} onChange={e => setUser(e.target.value)} />
-            </div>
-          </Field>{login ? <Field label="Password">
-            <input type="password" autoComplete="current-password" required value={password} onChange={e => setPassword(e.target.value)} />
-          </Field> : <details>
-            <summary>Recover an account or claim a friend’s profile</summary>
-            <Field label="Private claim or recovery token">
-              <input value={claim} onChange={e => setClaim(e.target.value)} autoComplete="off" />
-            </Field>
-          </details>}{issue && <p className="form-error" role="alert">{issue}</p>}<button type="submit" className="button primary full" disabled={busy}>{busy ? 'Getting things ready…' : login ? 'Welcome back' : 'Let’s get started'}<ArrowRight size={17} />
+        <h2>{login ? 'Sign in' : 'Create an account'}</h2>
+        {confirmation && <p className="confirmation-notice" role="status">{confirmation}</p>}
+        <form className="form-stack" onSubmit={submit}>
+          {!login && <Field label="Your name">
+            <input autoComplete="name" placeholder="Alex Morgan" maxLength={60} required value={name} onChange={e => setName(e.target.value)} />
+          </Field>}
+          <Field label="Email">
+            <input type="email" autoComplete="email" placeholder="you@example.com" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} />
+          </Field>
+          <div className="field">
+            <span><label htmlFor="onboarding-password">Password</label></span>
+            <PasswordInput id="onboarding-password" visible={passwordVisible} setVisible={setPasswordVisible} autoComplete={login ? 'current-password' : 'new-password'} minLength={login ? undefined : 12} aria-describedby={login ? undefined : 'onboarding-password-hint'} required value={password} onChange={e => setPassword(e.target.value)} />
+            {!login && <small id="onboarding-password-hint">At least 12 characters.</small>}
+          </div>
+          {(issue || error) && <p className="form-error" role="alert">{issue || error}</p>}
+          <button type="submit" className="button primary full" disabled={busy}>
+            {busy ? 'Please wait…' : login ? 'Sign in' : 'Create account'}<ArrowRight size={17} />
           </button>
         </form>
-        <button type="button" className="onboarding-switch text-button" onClick={() => { setLogin(!login); setIssue(''); }}>{login ? 'New here? Create a space' : 'Already have a password? Sign in'}</button>
+        <button type="button" className="onboarding-switch text-button" disabled={busy} onClick={() => { setLogin(!login); setIssue(''); setConfirmation(''); setPassword(''); setPasswordVisible(false); }}>
+          {login ? 'Create an account' : 'Already have an account? Sign in'}
+        </button>
         <div className="or-line">
           <span>or take a look around</span>
         </div>
@@ -678,55 +733,7 @@ function CreateGroup({ me, onSave }: {
     </button>
   </form>;
 }
-function AddMember({ group, find, save, demo }: {
-  demo: boolean;
-  group: Group;
-  find: (user: string, name: string) => Promise<{
-    member: Member;
-    claim: string | null;
-  }>;
-  save: (m: Member) => void;
-}) {
-  const [user, setUser] = useState('');
-  const [name, setName] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
-  const [personalInvite, setPersonalInvite] = useState<CreatedInvite | null>(null);
-  return <form className="form-stack" onSubmit={async (e) => {
-    e.preventDefault();
-    setBusy(true);
-    setError('');
-    try {
-      if (group.members.some(m => m.username === user.toLowerCase().replace(/^@/, '')))
-        throw new Error('They’re already in this group.');
-      const result = await find(user.toLowerCase().replace(/^@/, ''), name.trim());
-      save(result.member);
-      if (result.member.ghost && !demo) setPersonalInvite(await createPersonInvite(result.member.id, result.claim || undefined));
-      setUser('');
-      setName('');
-    }
-    catch (e) {
-      setError((e as Error).message);
-    }
-    finally {
-      setBusy(false);
-    }
-  }}>
-    <p className="modal-intro">Use an existing @username, or create an unclaimed profile. For a new person, we create a personal link that signs them into this exact profile. No token entry needed.</p>
-    <Field label="Username">
-      <input required pattern="@?[a-zA-Z0-9_]{3,24}" placeholder="@priya" value={user} onChange={e => setUser(e.target.value)} />
-    </Field>
-    <Field label="Name (for a new profile)">
-      <input placeholder="Priya Shah" maxLength={60} value={name} onChange={e => setName(e.target.value)} />
-    </Field>{error && <p className="form-error" role="alert">{error}</p>}{personalInvite && <ShareInvite key={personalInvite.id} kind="person" invite={personalInvite} />}<div className="invite-links">{group.members.filter(m => m.ghost).map(m =>
-      <div key={m.id}>
-        <span>@{m.username} · not yet joined</span>
-        <button type="button" className="text-button" disabled={demo || busy} onClick={async () => { setBusy(true); setError(''); try { setPersonalInvite(await createPersonInvite(m.id)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); } }}>Invite this person</button>
-      </div>)}</div>
-    <button type="submit" className="button primary full" disabled={busy}>{busy ? 'Finding your friend…' : 'Add to group'}<Plus size={16} />
-    </button>
-  </form>;
-}
+
 function MiniCategories({ groups, me }: {
   groups: Group[];
   me: string;
@@ -826,7 +833,7 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
   demo: boolean;
   online: boolean;
   pending: number;
-  update: (n: string, u: string, p: string, email?: string) => Promise<void>;
+  update: (n: string, u: string, p: string, email?: string, username?: string) => Promise<void>;
   signOut: () => Promise<void>;
   notify: (s: string) => void;
   exportData: () => void;
@@ -834,6 +841,7 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
   install: InstallController;
 }) {
   const [name, setName] = useState(profile.name);
+  const [username, setUsername] = useState(profile.username ?? '');
   const [upi, setUpi] = useState(profile.upi || '');
   const [password, setPassword] = useState('');
   const [passwordVisible, setPasswordVisible] = useState(false);
@@ -862,7 +870,7 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
   }
   const [recoveryEmail, setRecoveryEmail] = useState('');
   useEffect(() => { const linked = security.email || security.pendingEmail; if (linked && !linked.endsWith('.internal')) setRecoveryEmail(current => current || linked); }, [security.email, security.pendingEmail]);
-  async function persistProfile() { await update(name.trim(), upi.trim(), password, recoveryEmail); setPassword(''); setPasswordVisible(false); setChangingPassword(false); notify(password ? 'Password saved. Your account is secured.' : 'Profile saved. Looking good.'); }
+  async function persistProfile() { await update(name.trim(), upi.trim(), password, recoveryEmail, username !== (profile.username ?? '') ? username.trim().toLowerCase() : undefined); setPassword(''); setPasswordVisible(false); setChangingPassword(false); notify(password ? 'Password saved. Your account is secured.' : 'Profile saved. Looking good.'); }
   async function discardAndReload() { await reload(); setConfirm(false); notify('Cloud data loaded.'); }
   return <>
     <PageHeading eyebrow="YOUR SPACE, YOUR WAY" title="The personal bits." subtitle="A familiar name, a way to pay, and a little peace of mind." />
@@ -876,8 +884,8 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
           <Field label="Display name">
             <input required maxLength={60} value={name} onChange={e => setName(e.target.value)} />
           </Field>
-          <Field label="Username">
-            <input disabled value={`@${profile.username}`} />
+          <Field label="Username (optional)">
+            <input pattern="[a-zA-Z0-9_]{3,24}" maxLength={24} value={username} onChange={e => setUsername(e.target.value)} />
           </Field>
           <Field label="UPI ID" hint="Friends can open their payment app with your details pre-filled.">
             <input placeholder="yourname@bank" pattern="[a-zA-Z0-9.\-_]{2,255}@[a-zA-Z]{2,64}" value={upi} onChange={e => setUpi(e.target.value)} />
@@ -891,17 +899,12 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
           {security.error && !demo && <p className="helper">Could not refresh account status: {security.error} <button type="button" className="text-button" onClick={() => void refreshAccount()}>Check again</button>
           </p>}
           {stage === 'confirm-email' && <button type="button" className="button" disabled={!online || busy} onClick={() => void refreshAccount()}>I’ve confirmed my email</button>}
-          <Field label="Sign-in email" hint="Use an email address you can access. Email is only needed when securing your account, not when getting started.">
+          <Field label="Sign-in email" hint="Use an email address you can access. This is the email you use to sign in and receive group invitations.">
             <input type="email" autoComplete="email" placeholder="you@example.com" readOnly={secured || stage === 'confirm-email' || stage === 'set-password'} required={!!password && !secured && !demo} value={recoveryEmail} onChange={e => setRecoveryEmail(e.target.value)} />
           </Field>
           {secured && !changingPassword && <button type="button" className="button" onClick={() => setChangingPassword(true)}>Change password</button>}
           {(!secured || changingPassword) && stage !== 'checking' && stage !== 'unavailable' && stage !== 'confirm-email' && <Field label={secured ? 'New password' : 'Set your password'}>
-            <div className="password-input" onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setPasswordVisible(false); }}>
-              <input id="settings-password" type={passwordVisible ? 'text' : 'password'} minLength={12} autoComplete="new-password" placeholder="At least 12 characters" value={password} onChange={e => setPassword(e.target.value)} />
-              <button type="button" className="icon-button password-toggle" aria-label={passwordVisible ? 'Hide password' : 'Show password'} aria-controls="settings-password" aria-pressed={passwordVisible} onMouseDown={event => event.preventDefault()} onClick={() => setPasswordVisible(visible => !visible)}>
-                {passwordVisible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
-              </button>
-            </div>
+            <PasswordInput id="settings-password" visible={passwordVisible} setVisible={setPasswordVisible} minLength={12} autoComplete="new-password" placeholder="At least 12 characters" value={password} onChange={e => setPassword(e.target.value)} />
           </Field>}{secured && changingPassword && <button type="button" className="text-button" onClick={() => { setChangingPassword(false); setPassword(''); setPasswordVisible(false); }}>Cancel password change</button>}{demo && <p className="helper">Demo settings stay on this device. No password is registered.</p>}{confirmation && !secured && !security.emailConfirmed && <p className="confirmation-notice" role="status">{confirmation}</p>}{error && <p className="form-error" role="alert">{error}</p>}<button type="submit" className="button primary" disabled={busy || !online || pending > 0}>{busy ? 'Saving…' : 'Save changes'}<Check size={16} />
           </button>
         </form>

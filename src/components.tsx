@@ -1,11 +1,12 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { X, ArrowUpRight } from 'lucide-react';
+import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { X, ArrowUpRight, Eye, EyeOff } from 'lucide-react';
 import { money, type Member } from './lib/domain';
-export function Modal({ title, children, close, wide = false }: {
+export function Modal({ title, children, close, wide = false, closeDisabled = false }: {
   title: string;
   children: ReactNode;
   close: () => void;
   wide?: boolean;
+  closeDisabled?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const heading = useId();
@@ -18,6 +19,7 @@ export function Modal({ title, children, close, wide = false }: {
     return () => clearTimeout(timer);
   }, [closing]);
   function requestClose() {
+    if (closeDisabled) return;
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) onClose.current();
     else setClosing(true);
   }
@@ -29,7 +31,7 @@ export function Modal({ title, children, close, wide = false }: {
   }}>
     <div className="modal-head">
       <h2 id={heading}>{title}</h2>
-      <button type="button" className="icon-button" aria-label="Close dialog" onClick={requestClose}>
+      <button type="button" className="icon-button" aria-label="Close dialog" disabled={closeDisabled} onClick={requestClose}>
         <X size={20} />
       </button>
     </div>{children}</dialog>;
@@ -63,4 +65,20 @@ export function Field({ label, children, hint }: {
 }) {
   return <label className="field">
     <span>{label}</span>{children}{hint && <small>{hint}</small>}</label>;
+}
+
+export function PasswordInput({ visible, setVisible, ...input }: Omit<ComponentProps<'input'>, 'type'> & {
+  id: string;
+  visible: boolean;
+  setVisible: (visible: boolean) => void;
+}) {
+  return <div className="password-input" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setVisible(false);
+  }}>
+    <input {...input} type={visible ? 'text' : 'password'} />
+    <button type="button" className="icon-button password-toggle" aria-label={visible ? 'Hide password' : 'Show password'}
+      aria-controls={input.id} onMouseDown={event => event.preventDefault()} onClick={() => setVisible(!visible)}>
+      {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+    </button>
+  </div>;
 }

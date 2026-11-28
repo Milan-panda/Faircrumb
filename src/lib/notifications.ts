@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import type { GroupInvite } from './invites';
 import { supabase } from './supabase';
 export type ExpenseNotification = { id: string; group_id: string; expense_id: string; actor_name: string; group_name: string; description: string; amount: number; share: number; created_at: string; read_at: string | null };
-export type NotificationFeed = { items: ExpenseNotification[]; unread: number };
+export type NotificationFeed = { items: ExpenseNotification[]; unread: number; invites?: GroupInvite[] };
 const empty: NotificationFeed = { items: [], unread: 0 };
 export function useNotifications(profileId: string | undefined, demo: boolean, online: boolean) {
   const enabled = !!profileId && !demo && !!supabase;

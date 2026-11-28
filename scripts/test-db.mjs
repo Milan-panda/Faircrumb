@@ -235,4 +235,106 @@ await rpc('mark_notifications_read', [null]); assert.equal((await rpc('notificat
 await db.exec('reset role'); await db.exec('set role anon');
 await assert.rejects(() => rpc('notification_feed'), /permission denied/);
 console.log('Passed: backend expense notifications; participant and author filtering; private RLS; no direct mutation; read authorization; edit/restore deduplication; unread counts; anon denial.');
+
+
+await db.exec('reset role');
+await db.exec("alter table auth.users add column raw_user_meta_data jsonb default '{}'::jsonb");
+await db.exec(await readFile(new URL('../supabase/migrations/202611290001_email_accounts_and_invites.sql', import.meta.url), 'utf8'));
+const emailOwner = '77777777-7777-4777-8777-777777777771';
+const emailRecipient = '77777777-7777-4777-8777-777777777772';
+const emailStranger = '77777777-7777-4777-8777-777777777773';
+async function createEmailAccount(id, email, name, confirmed = true) {
+  await db.exec('reset role');
+  await db.query(`insert into auth.users(id,encrypted_password,email,email_confirmed_at,is_anonymous,raw_user_meta_data)
+    values($1,'password-hash',$2,case when $4 then now() end,false,$3)`, [id, email, JSON.stringify({ display_name: name }), confirmed]);
+  await asUser(id);
+}
+await createEmailAccount(emailOwner, 'owner@example.com', 'Email Owner');
+const ownerProfile = await rpc('ensure_email_profile');
+assert.equal(ownerProfile.username, null);
+assert.equal(ownerProfile.name, 'Email Owner');
+assert.equal((await rpc('ensure_email_profile')).id, ownerProfile.id);
+await rpc('update_email_profile', ['Email Owner', '', 'owner_handle']);
+assert.equal((await rpc('my_profile')).username, 'owner_handle');
+await rpc('update_email_profile', ['Email Owner', '', '']);
+assert.equal((await rpc('my_profile')).username, null);
+await assert.rejects(() => rpc('register_profile', ['Email Owner', 'legacy_owner', null]), /permission denied/);
+
+const emailGroup = {
+  id: '77777777-7777-4777-8777-777777777774', name: 'Email trip', category: 'trip',
+  currency: 'INR', revision: 0, members: [ownerProfile], audit: [],
+  expenses: [{ ...bill, splits: [{ memberId: ownerProfile.id, paid: 1200, owed: 1200 }] }],
+};
+assert.equal(await rpc('save_group', [emailGroup, 0]), 1);
+const newLink = await rpc('create_email_invite', [emailGroup.id, ' Recipient@Example.COM ']);
+assert.equal(newLink.email, 'recipient@example.com');
+assert.match(newLink.token, /^[0-9a-f]{48}$/);
+const sent = await rpc('list_email_invites', [emailGroup.id]);
+assert.equal(sent[0].id, newLink.id);
+assert.equal('token' in sent[0], false);
+await assert.rejects(() => rpc('accept_group_invite', [newLink.token]), /permission denied/);
+
+await createEmailAccount(emailStranger, 'other@example.com', 'Other');
+const otherProfile = await rpc('ensure_email_profile');
+assert.deepEqual((await rpc('notification_feed')).invites, []);
+await assert.rejects(() => rpc('open_email_invite', [newLink.token]), /unavailable/);
+await assert.rejects(() => rpc('respond_email_invite', [newLink.id, true]), /unavailable/);
+await assert.rejects(() => rpc('create_email_invite', [emailGroup.id, 'guest@example.com']), /membership/);
+
+await createEmailAccount(emailRecipient, 'recipient@example.com', 'Recipient', false);
+await assert.rejects(() => rpc('ensure_email_profile'), /Verify your email/);
+assert.deepEqual((await rpc('notification_feed')).invites, []);
+await db.exec('reset role');
+await db.query('update auth.users set email_confirmed_at=now() where id=$1', [emailRecipient]);
+await asUser(emailRecipient);
+const invitedProfile = await rpc('ensure_email_profile');
+const pendingInvite = (await rpc('notification_feed')).invites[0];
+assert.equal(pendingInvite.id, newLink.id);
+assert.equal(pendingInvite.groupName, 'Email trip');
+assert.equal((await rpc('open_email_invite', [newLink.token])).id, pendingInvite.id);
+assert.equal((await db.query('select id from public.ledger_groups where id=$1', [emailGroup.id])).rows.length, 0);
+const emailJoined = await rpc('respond_email_invite', [pendingInvite.id, true]);
+assert.equal(emailJoined.group.members.filter(m => m.id === invitedProfile.id).length, 1);
+assert.deepEqual(emailJoined.group.expenses[0].splits, emailGroup.expenses[0].splits);
+assert.deepEqual((await rpc('notification_feed')).invites, []);
+assert.equal((await rpc('open_email_invite', [newLink.token])).accepted, true);
+assert.equal((await rpc('respond_email_invite', [newLink.id, true])).group.revision, emailJoined.group.revision);
+
+await asUser(emailOwner);
+await assert.rejects(() => rpc('save_group', [{ ...emailJoined.group, members: [...emailJoined.group.members, otherProfile] }, emailJoined.group.revision]), /must accept/);
+assert.equal(await rpc('save_group', [emailJoined.group, emailJoined.group.revision]), emailJoined.group.revision + 1);
+const existingLink = await rpc('create_email_invite', [emailGroup.id, 'other@example.com']);
+await asUser(emailStranger);
+assert.equal((await rpc('notification_feed')).invites[0].id, existingLink.id);
+await rpc('respond_email_invite', [existingLink.id, false]);
+assert.deepEqual((await rpc('notification_feed')).invites, []);
+await assert.rejects(() => rpc('open_email_invite', [existingLink.token]), /declined/);
+await assert.rejects(() => rpc('respond_email_invite', [existingLink.id, true]), /no longer active/);
+await asUser(emailOwner);
+const replaced = await rpc('create_email_invite', [emailGroup.id, 'other@example.com']);
+const replacement = await rpc('create_email_invite', [emailGroup.id, 'other@example.com']);
+await asUser(emailStranger);
+await assert.rejects(() => rpc('open_email_invite', [replaced.token]), /revoked/);
+assert.equal((await rpc('open_email_invite', [replacement.token])).id, replacement.id);
+await asUser(emailOwner);
+await rpc('revoke_email_invite', [replacement.id]);
+await asUser(emailStranger);
+await assert.rejects(() => rpc('respond_email_invite', [replacement.id, true]), /no longer active/);
+console.log('Passed: verified email profiles, optional usernames, email-bound links, pending invitations after independent signup, existing-user notifications, accept/decline, replacements, revocation, and preserved expense splits.');
+await db.exec('reset role');
+await db.exec(await readFile(new URL('../supabase/migrations/202611290002_personal_expenses.sql', import.meta.url), 'utf8'));
+await asUser(emailOwner);
+const personalId = (await db.query("insert into public.personal_expenses(profile_id,description,amount,category,date) values($1,'Lunch',900,'Food & drinks','2026-11-29') returning id", [ownerProfile.id])).rows[0].id;
+await assert.rejects(() => db.query("update public.personal_expenses set amount=0 where id=$1", [personalId]), /check constraint/);
+await assert.rejects(() => db.query("update public.personal_expenses set profile_id=$1 where id=$2", [invitedProfile.id, personalId]), /permission denied/);
+assert.equal((await db.query("update public.personal_expenses set amount=1100 where id=$1 returning amount", [personalId])).rows[0].amount, 1100);
+await asUser(emailRecipient);
+assert.equal((await db.query("select id from public.ledger_groups where id=$1", [emailGroup.id])).rows.length, 1);
+assert.equal((await db.query("select id from public.personal_expenses where id=$1", [personalId])).rows.length, 0);
+assert.equal((await db.query("update public.personal_expenses set amount=100 where id=$1 returning id", [personalId])).rows.length, 0);
+assert.equal((await db.query("delete from public.personal_expenses where id=$1 returning id", [personalId])).rows.length, 0);
+await assert.rejects(() => db.query("insert into public.personal_expenses(profile_id,description,amount,category,date) values($1,'Forgery',100,'Other','2026-11-29')", [ownerProfile.id]), /row-level security/);
+await asUser(emailOwner);
+assert.equal((await db.query("delete from public.personal_expenses where id=$1 returning id", [personalId])).rows[0].id, personalId);
+console.log('Passed: personal expense validation, owner CRUD and privacy from fellow group members.');
 await db.close();

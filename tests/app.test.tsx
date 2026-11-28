@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import App from '../src/App';
@@ -21,7 +21,7 @@ beforeEach(async () => {
 afterEach(async () => { await act(async () => root.unmount()); host.remove(); });
 describe('app flows', () => {
   it('opens a persistent demo and navigates groups and insights', async () => {
-    expect(host.textContent).toContain('Make yourself at home.');
+    expect(host.textContent).toContain('Create an account');
     await click(button('Explore the demo'));
     expect(host.textContent).toContain('Less figuring. More living.');
     expect(localStorage.getItem('splitfree-mode')).toBe('demo');
@@ -31,6 +31,23 @@ describe('app flows', () => {
     await click(button('Group insights'));
     expect(host.textContent).toContain('Your money, in perspective.');
     expect(host.querySelector('.donut')).not.toBeNull();
+  });
+  it('adds a private expense to the Personal view without changing any group', async () => {
+    await click(button('Explore the demo'));
+    const groupsBefore = JSON.parse(localStorage.getItem('splitfree-demo-v1')!).groups;
+    await click(button('Personal'));
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+    await click(button('Add personal expense'));
+    await input(host.querySelector('dialog input[name="description"]')!, 'Coffee on my own');
+    await input(host.querySelector('dialog input[name="amount"]')!, '125.50');
+    await act(async () => { host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
+    await click(button('Private'));
+    expect(host.querySelector('.personal-transactions')?.textContent).toContain('Coffee on my own');
+    expect(host.querySelector('.personal-transactions')?.textContent).toContain('₹125.50');
+    expect(JSON.parse(localStorage.getItem('splitfree-demo-v1')!).groups).toEqual(groupsBefore);
+    await click(button('Group shares'));
+    expect(host.querySelector('.personal-transactions')?.textContent).not.toContain('Coffee on my own');
   });
   it('creates a group from the dashboard and keeps it in local storage', async () => {
     await click(button('Explore the demo'));
