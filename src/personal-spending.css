@@ -59,3 +59,16 @@
 .personal-transaction-copy small, .personal-private-note { color: var(--text-secondary); }
 .personal-private-note { display: flex; align-items: center; gap: 7px; }
 @media (max-width: 700px) { .personal-summary { grid-template-columns: 1fr; } }
+.personal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.personal-tabs { flex-wrap: wrap; }
+.personal-category-track[data-over] > div { background: var(--danger); }
+.personal-categories li small { display: inline-block; margin-top: 5px; }
+.personal-form-fields { padding: 0; border: 0; margin: 0; min-width: 0; }
+.personal-accounts { padding: clamp(14px, 2.5vw, 24px); }
+.personal-accounts h2 { font-size: 1.2rem; }
+.personal-accounts ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 10px; list-style: none; padding: 0; margin: 16px 0 0; }
+.personal-account-card { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; min-height: 76px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--paper); color: var(--ink); text-align: left; }
+.personal-account-card span { display: grid; gap: 4px; min-width: 0; }
+.personal-account-card small { color: var(--text-secondary); text-transform: capitalize; }
+.personal-account-card > strong { text-align: right; overflow-wrap: anywhere; }
+.personal-transaction .muted { font-size: .72rem; white-space: nowrap; }

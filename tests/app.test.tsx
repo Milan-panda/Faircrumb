@@ -42,12 +42,46 @@ describe('app flows', () => {
     await input(host.querySelector('dialog input[name="description"]')!, 'Coffee on my own');
     await input(host.querySelector('dialog input[name="amount"]')!, '125.50');
     await act(async () => { host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
-    await click(button('Private'));
+    await click(button('Private expenses'));
     expect(host.querySelector('.personal-transactions')?.textContent).toContain('Coffee on my own');
     expect(host.querySelector('.personal-transactions')?.textContent).toContain('₹125.50');
     expect(JSON.parse(localStorage.getItem('splitfree-demo-v1')!).groups).toEqual(groupsBefore);
     await click(button('Group shares'));
     expect(host.querySelector('.personal-transactions')?.textContent).not.toContain('Coffee on my own');
+  });
+  it('records income, a budget, and a recurring expense in Personal', async () => {
+    await click(button('Explore the demo'));
+    await click(button('Personal'));
+    await vi.dynamicImportSettled();
+    await act(async () => {});
+    const submit = () => act(async () => {
+      host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    });
+
+    await click(button('Income'));
+    expect(host.textContent).toContain('No income this month');
+    const incomeAction = host.querySelector<HTMLButtonElement>('.personal-activity-heading .primary')!;
+    expect(incomeAction.textContent).toContain('Add income');
+    await click(incomeAction);
+    await input(host.querySelector('dialog input[name="description"]')!, 'Paycheque');
+    await input(host.querySelector('dialog input[name="amount"]')!, '1500.00');
+    await submit();
+    expect(host.querySelector('.personal-transactions')?.textContent).toContain('+₹1,500.00');
+
+    await click(button('Set budget'));
+    const category = host.querySelector<HTMLSelectElement>('dialog select')!;
+    await act(async () => { category.value = 'Other'; category.dispatchEvent(new Event('change', { bubbles: true })); });
+    await input(host.querySelector('dialog input[name="budget"]')!, '100.00');
+    await submit();
+
+    await click(button('Add recurring expense'));
+    await input(host.querySelector('dialog input[name="description"]')!, 'Subscription');
+    await input(host.querySelector('dialog input[name="amount"]')!, '120.00');
+    await submit();
+    expect(host.querySelector('.personal-categories')?.textContent).toContain('over budget');
+    await click(button('Private expenses'));
+    expect(host.querySelector('.personal-activity:last-of-type .personal-transactions')?.textContent).toContain('Subscription');
+    expect(host.querySelector('.personal-activity:last-of-type .personal-transactions')?.textContent).not.toContain('Paycheque');
   });
   it('creates a group from the dashboard and keeps it in local storage', async () => {
     await click(button('Explore the demo'));

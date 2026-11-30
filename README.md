@@ -109,7 +109,11 @@ Group members create a copyable invitation link for an email address and share i
 
 ### Personal spending
 
-Open **Personal** to record private expenses and see them alongside your share of group bills. The view combines both sources in a monthly total and category breakdown. Group bills are read from the shared ledger, so edits and deletions flow through automatically. Settlements and bills excluded from insights stay out of spending totals. Private expense editing requires a cloud connection, and demo expenses stay on the current device.
+Open **Personal** to record private expenses and income alongside your shares of group bills. Add and edit bank, cash, and credit card accounts, then link income and expenses to an account. Account balances include the opening balance, linked transactions, and transfers. Use **Transfer** to move money between accounts or **Pay card** to record a payment from a bank or cash account to a credit card; both appear in the transaction list but do not count as income or spending. Accounts with linked transactions cannot be deleted until those links are removed. Select a month to see spending, income less spending, and category budgets. Set category limits for that month or export its transactions as CSV. Group bills come directly from the shared ledger. Settlements and bills excluded from insights stay out of spending totals.
+
+Recurring expenses appear once a month on the original day or the last day of shorter months. Edits apply to the entire series. Set an end date to stop future occurrences while retaining earlier ones. Private changes require a cloud connection, and demo entries stay on the current device.
+
+Account tracking requires `supabase/migrations/202611300001_personal_accounts.sql`. Fresh installations apply it with the other migrations in filename order. Existing Supabase projects should apply this migration once before deploying the account-enabled frontend. Demo account and transfer data is stored locally in the browser.
 
 ### In-app expense notifications
 

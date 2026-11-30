@@ -135,7 +135,11 @@ export const categories = ['Food & drinks', 'Travel', 'Stay', 'Groceries', 'Rent
 export const categoryIcons: Record<string, string> = { 'Food & drinks': '🍜', Travel: '🚕', Stay: '🏡', Groceries: '🥑', Rent: '🔑', Utilities: '💡', Other: '🧾', Settlement: '↗' };
 export function exportCsv(groups: Group[]) {
   const rows = [['Group', 'Date', 'Description', 'Category', 'Type', 'Excluded from stats', 'Member', 'Paid (INR)', 'Consumed (INR)'], ...groups.flatMap(g => g.expenses.flatMap(e => e.splits.map(s => [g.name, e.date, e.description, e.category, e.splitType, String(e.excluded), g.members.find(m => m.id === s.memberId)?.name || s.memberId, (s.paid / 100).toFixed(2), (s.owed / 100).toFixed(2)])))];
-  return '\uFEFF' + rows.map(r => r.map(v => '"' + String(v).replace(/^[=+@\-\t\r]/, "'$&").replaceAll('"', '""') + '"').join(',')).join('\r\n');
+  return csvRows(rows);
+}
+
+export function csvRows(rows: string[][]) {
+  return '\uFEFF' + rows.map(r => r.map(v => '"' + String(v).replace(/^(?:[\t\r\n]|\s*[=+@-])/, "'$&").replaceAll('"', '""') + '"').join(',')).join('\r\n');
 }
 
 export function groupSplitDefaults(group: Group): SplitDefault {

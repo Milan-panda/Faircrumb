@@ -275,6 +275,7 @@ export default function App() {
       <main id="main" className="main-content" data-view={`${page}:${active || 'all'}`}>
         <div className="view-content" key={`${page}:${active || 'all'}`}>
           {page === 'personal' ? <Suspense fallback={<p role="status">Opening personal spending…</p>}><PersonalSpending key={profile.id} groups={groups} profileId={profile.id} demo={demo} online={online}
+            exportMonth={(month, csv) => download(`personal-spending-${month}.csv`, csv)}
             openGroupExpense={(target, expense) => { setDetail({ group: target, expense }); setConfirmDelete(false); setDialog('detail'); }} /></Suspense>
           : page === 'notifications' ? <NotificationsPage controller={notifications} respond={respondToInvite} online={online} demo={demo} open={async n => {
             if (pending.includes(n.group_id)) throw new Error('Sync your pending group changes before opening this update.');
