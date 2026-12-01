@@ -170,3 +170,4 @@ The Telegram integration supports private chats with the faircrumb bot. Users li
    ```
 
 6. Rebuild/redeploy the frontend. Users can then create a link code in faircrumb Settings and open the bot from the private link shown there.
+7. Register Telegram's command picker from the configured token file with `node scripts/register-telegram-commands.mjs`. This exposes `/start`, `/help`, `/balance`, `/accounts`, `/groups`, `/add`, `/cancel`, and `/unlink` when users type `/` in the bot chat.

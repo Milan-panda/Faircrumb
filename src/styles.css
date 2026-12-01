@@ -1522,10 +1522,12 @@ strong {
 }
 .settings-layout {
   display:grid;
-  grid-template-columns:1.4fr 1fr;
+  grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);
   gap:25px;
   max-width:1000px
 }
+.settings-layout>* { min-width:0; }
+.settings-layout .form-stack { min-width:0; }
 .settings-panel {
   padding:25px
 }
@@ -1543,6 +1545,24 @@ strong {
 .settings-panel h3 {
   font-size:14px
 }
+.telegram-link-panel { min-width:0; }
+.telegram-link-panel .panel-heading>div { min-width:0; }
+.telegram-link-panel .helper,.telegram-link-panel .form-error { overflow-wrap:anywhere; }
+.telegram-link-code { display:grid; gap:12px; min-width:0; width:100%; }
+.telegram-link-code>code {
+  display:block;
+  max-width:100%;
+  padding:12px;
+  border:1px solid var(--line);
+  border-radius:8px;
+  background:var(--surface-soft);
+  font-size:clamp(12px,3.5vw,14px);
+  overflow-wrap:anywhere;
+  word-break:break-all;
+  white-space:normal;
+}
+.telegram-link-panel .row { flex-wrap:wrap; }
+.telegram-link-panel .button { max-width:100%; white-space:normal; }
 .sync-detail {
   display:flex;
   align-items:center;
