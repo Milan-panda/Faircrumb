@@ -72,7 +72,7 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [mobile, setMobile] = useState(false);
   const [groupToolsOpen, setGroupToolsOpen] = useState(false);
-  const groupToolsRef = useRef<HTMLElement>(null);
+  const groupToolsRef = useRef<HTMLDialogElement>(null);
   const [lens, setLens] = useState('consumption');
   const [insightView, setInsightView] = useState<'groups' | 'personal'>('groups');
   const [period, setPeriod] = useState<InsightPeriod>('all');
