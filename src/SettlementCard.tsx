@@ -1,7 +1,43 @@
 import { useState } from 'react';
 import { ArrowRight, ArrowUpRight, Check } from 'lucide-react';
 import { Field } from './components';
-import { cents, localDate, money, uid, type Expense, type Group } from './lib/domain';
+import { balances, cents, localDate, money, uid, type Expense, type Group } from './lib/domain';
+function SettlementExplanation({ group, debt, fromName, toName, me }: { group: Group; debt: { from: string; to: string; amount: number }; fromName: string; toName: string; me: string }) {
+  const positions = balances(group);
+  return <details className="settlement-explanation">
+    <summary>How is this amount calculated?</summary>
+    <div className="settlement-explanation-body">
+      <p className="helper">faircrumb totals what each person paid and their share across this group. People who paid less than their share owe the group; people who paid more are owed. These net positions are matched into fewer payments.</p>
+      <div className="settlement-position-list">
+        {group.members.map(member => {
+          const billsPaid = group.expenses.filter(expense => expense.splitType !== 'SETTLEMENT').reduce((total, expense) => total + (expense.splits.find(split => split.memberId === member.id)?.paid || 0), 0);
+          const expenseShare = group.expenses.filter(expense => expense.splitType !== 'SETTLEMENT').reduce((total, expense) => total + (expense.splits.find(split => split.memberId === member.id)?.owed || 0), 0);
+          const paymentsMade = group.expenses.filter(expense => expense.splitType === 'SETTLEMENT').reduce((total, expense) => total + (expense.splits.find(split => split.memberId === member.id)?.paid || 0), 0);
+          const paymentsReceived = group.expenses.filter(expense => expense.splitType === 'SETTLEMENT').reduce((total, expense) => total + (expense.splits.find(split => split.memberId === member.id)?.owed || 0), 0);
+          return <div className="settlement-position" key={member.id}>
+            <strong>{member.id === me ? 'You' : member.name}</strong>
+            <span>Bills paid {money(billsPaid)}</span><span>Expense share {money(expenseShare)}</span>
+            <span>Payments made {money(paymentsMade)}</span><span>Received {money(paymentsReceived)}</span>
+            <b className={(positions[member.id] || 0) >= 0 ? 'positive' : 'negative'}>{(positions[member.id] || 0) >= 0 ? 'Owed ' : 'Owes '}{money(Math.abs(positions[member.id] || 0))}</b>
+          </div>;
+        })}
+      </div>
+      <p className="settlement-match-note"><strong>{fromName}</strong> has an overall balance of {money(Math.abs(positions[debt.from] || 0))} to pay, and <strong>{toName}</strong> is owed {money(Math.abs(positions[debt.to] || 0))}. The simplified payment between them is {money(debt.amount)}.</p>
+      <h4>Transactions included</h4>
+      <ul className="settlement-transaction-list">{group.expenses.map(expense => {
+        const paid = expense.splits.filter(split => split.paid > 0);
+        const shares = expense.splits.filter(split => split.owed > 0);
+        return <li key={expense.id}>
+          <div className="settlement-transaction-heading"><strong>{expense.description}</strong><span>{money(expense.amount)}</span></div>
+          <small>{new Date(expense.date + 'T12:00:00').toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' })} · {expense.splitType === 'SETTLEMENT' ? 'Payment recorded' : expense.category}</small>
+          {paid.length > 0 && <p><b>Paid by:</b> {paid.map(split => `${group.members.find(member => member.id === split.memberId)?.name || 'Member'} ${money(split.paid)}`).join(' · ')}</p>}
+          {expense.splitType !== 'SETTLEMENT' && <p><b>Shares:</b> {shares.map(split => `${group.members.find(member => member.id === split.memberId)?.name || 'Member'} ${money(split.owed)}`).join(' · ') || 'No shares recorded'}</p>}
+          {expense.splitType === 'SETTLEMENT' && <p><b>Payment:</b> {group.members.find(member => member.id === paid[0]?.memberId)?.name || 'Payer'} → {group.members.find(member => member.id === shares[0]?.memberId)?.name || 'recipient'}</p>}
+        </li>;
+      })}</ul>
+    </div>
+  </details>;
+}
 export default function SettlementCard({ group, debt, me, save }: { group: Group; debt: { from: string; to: string; amount: number }; me: string; save: (g: Group, e: Expense) => boolean }) {
   const [review, setReview] = useState(false);
   const [amount, setAmount] = useState(() => String(debt.amount / 100));
@@ -21,6 +57,7 @@ export default function SettlementCard({ group, debt, me, save }: { group: Group
       </span>
       <strong>{money(debt.amount)}</strong>
     </div>
+    <SettlementExplanation group={group} debt={debt} fromName={from.id === me ? 'You' : from.name} toName={to.id === me ? 'you' : to.name} me={me} />
     {review ? <form className="form-stack payment-review" onSubmit={e => {
       e.preventDefault(); try {
         const paid = cents(amount); if (!paid || paid > debt.amount) throw new Error(`Enter a payment between ₹0.01 and ${money(debt.amount)}.`);

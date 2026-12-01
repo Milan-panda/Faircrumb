@@ -27,7 +27,7 @@ import { mergeDemoPersonal, overlayPendingPersonal, queueMissingPersonal, readLo
 import { dateIsInRange, getGroupInsightExpenses, getInsightBuckets, getInsightRange, getPersonalInsightEntries, personalInsightCsv, type InsightPeriod, type InsightRange, type PersonalInsightEntry } from './lib/insights';
 import { usePersonalHistory } from './lib/usePersonalHistory';
 type Page = 'personal' | 'overview' | 'groups' | 'friends' | 'activity' | 'analytics' | 'settings' | 'admin' | 'notifications';
-type Dialog = 'expense' | 'group' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | 'add' | null;
+type Dialog = 'expense' | 'group' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | 'add' | 'delete-group' | null;
 type QuickAddMode = 'expense' | 'income' | 'recurring' | 'transfer' | 'payment' | 'account';
 type AddMenuContext = 'all' | 'groups' | 'personal';
 type InvitePreviewState = Omit<EmailInvitePreview, 'status'> & { token: string; status: EmailInvitePreview['status'] | 'loading' | 'unavailable' };
@@ -71,6 +71,8 @@ export default function App() {
   const [filter, setFilter] = useState('all');
   const [toast, setToast] = useState('');
   const [mobile, setMobile] = useState(false);
+  const [groupToolsOpen, setGroupToolsOpen] = useState(false);
+  const groupToolsRef = useRef<HTMLElement>(null);
   const [lens, setLens] = useState('consumption');
   const [insightView, setInsightView] = useState<'groups' | 'personal'>('groups');
   const [period, setPeriod] = useState<InsightPeriod>('all');
@@ -138,6 +140,23 @@ export default function App() {
     }
   }, [toast]);
   const group = groups.find(g => g.id === active);
+  useEffect(() => { setGroupToolsOpen(false); }, [page, active]);
+  useEffect(() => {
+    if (!groupToolsOpen) return;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') { setGroupToolsOpen(false); return; }
+      if (event.key !== 'Tab') return;
+      const items = groupToolsRef.current?.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])');
+      if (!items?.length) return;
+      const first = items[0], last = items[items.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => { document.body.style.overflow = previousOverflow; window.removeEventListener('keydown', onKeyDown); };
+  }, [groupToolsOpen]);
   const me = profile?.id || '';
   const personalHistory = usePersonalHistory(me, demo, online, page === 'analytics' && insightView === 'personal');
   const insightRange = getInsightRange(period, customStart, customEnd);
@@ -512,6 +531,7 @@ export default function App() {
               <button type="button" className="back-button" onClick={() => setActive(null)}>
                 <ArrowLeft size={15} /> All groups</button>
               <PageHeading eyebrow={`${group.members.length} PEOPLE · ${group.currency} · ${group.category.toUpperCase()}`} title={group.name} subtitle="The memories are shared. The maths is handled." actions={<>
+                <button type="button" className="button" aria-expanded={groupToolsOpen} aria-controls="group-tools-drawer" onClick={() => setGroupToolsOpen(true)}><MoreHorizontal size={17} />Group tools</button>
                 <button type="button" className="button primary" onClick={openExpense}>
                   <Plus size={18} />Add expense</button>
               </>} />
@@ -519,7 +539,15 @@ export default function App() {
                 <Avatar member={m} small />{m.id === me ? 'You' : m.name.split(' ')[0]}{m.ghost && <span className="ghost-label">unclaimed</span>}</span>)}
               </div>
             </> : <PageHeading eyebrow={`${greet.toUpperCase()}, ${profile.name.split(' ')[0].toUpperCase()} ☀`} title={page === 'groups' ? 'Your groups' : 'Less figuring. More living.'} subtitle={page === 'groups' ? 'Trips, homes, and everything you do together.' : 'Your group balances and recent shared expenses.'} actions={<button type="button" className="button primary" onClick={() => openAddMenu(page === 'groups' ? 'groups' : 'all')}><Plus size={18} />Add</button>} />}
-            {(page === 'overview' || !!group) && <div className="balance-grid">
+            {page === 'overview' && <section className="home-personal-card" aria-label="Personal spending">
+              <span className="home-personal-icon"><Wallet size={20} /></span>
+              <div className="home-personal-copy"><strong>Your personal spending</strong><p>Keep private expenses, income, and accounts in your own space.</p></div>
+              <div className="home-personal-actions">
+                <button type="button" className="button" onClick={() => openPersonalQuickAdd('expense')}><Plus size={15} />Add expense</button>
+                <button type="button" className="text-button" onClick={() => navigate('personal')}>Open Personal <ArrowRight size={14} /></button>
+              </div>
+            </section>}
+            {(!!group || page === 'overview' && groups.length > 0) && <div className="balance-grid">
               <div className="balance-card net">
                 <div className="row spread">
                   <span>{group ? 'Your group balance' : 'Your total balance'}</span>
@@ -581,17 +609,24 @@ export default function App() {
                 </div>
               </button>)}</div> : <Empty title="Make room for your people" detail="Start with your next trip, your apartment, or just dinner." action={<button type="button" className="button primary" onClick={() => setDialog('group')}>
                 <Plus size={16} /> Create your first group</button>} />}</section>}
-            {group && <details className="group-tools">
-              <summary className="button"><MoreHorizontal size={16} />Group tools</summary>
-              <div className="group-toolbar">
-                <button type="button" className="button" onClick={() => setDialog('invite')}><Link size={16} />Invite people</button>
-                <button type="button" className="button" onClick={() => setDialog('defaults')}><Settings size={16} />Split defaults</button>
-                <button type="button" className="button" onClick={() => setDialog('settle')}><ArrowRight size={16} />Settle up</button>
-                <button type="button" className="button" onClick={() => setPage('analytics')}><BarChart3 size={16} />Group insights</button>
-                <button type="button" className="button" onClick={exportData}><Download size={16} />Export CSV</button>
-                <button type="button" className="button" onClick={() => window.print()}><Download size={16} />Save PDF</button>
-              </div>
-            </details>}
+            {group && groupToolsOpen && <div className="group-tools-overlay">
+              <button type="button" className="group-tools-backdrop" aria-label="Close group tools" onClick={() => setGroupToolsOpen(false)} />
+              <dialog open id="group-tools-drawer" ref={groupToolsRef} className="group-tools-drawer" aria-modal="true" aria-labelledby="group-tools-title">
+                <header className="group-tools-header"><div><span className="eyebrow">{group.name}</span><h2 id="group-tools-title">Group tools</h2></div><button type="button" className="icon-button" aria-label="Close group tools" autoFocus onClick={() => setGroupToolsOpen(false)}><X size={18} /></button></header>
+                <div className="group-tools-content">
+                  <p className="group-tools-intro">Keep this group moving, from settling up to reviewing its history.</p>
+                  <h3>Manage this group</h3>
+                  <button type="button" className="group-tool-action" onClick={() => { setGroupToolsOpen(false); setDialog('settle'); }}><span className="group-tool-icon"><ArrowRight size={17} /></span><span><strong>Settle up</strong><small>Record payments between members</small></span><ChevronRight size={16} /></button>
+                  <button type="button" className="group-tool-action" onClick={() => { setGroupToolsOpen(false); setDialog('invite'); }}><span className="group-tool-icon"><Link size={17} /></span><span><strong>Invite people</strong><small>Bring someone into this group</small></span><ChevronRight size={16} /></button>
+                  <button type="button" className="group-tool-action" onClick={() => { setGroupToolsOpen(false); setDialog('defaults'); }}><span className="group-tool-icon"><Settings size={17} /></span><span><strong>Split defaults</strong><small>Set how future expenses are split</small></span><ChevronRight size={16} /></button>
+                  <h3>Review and export</h3>
+                  <button type="button" className="group-tool-action" onClick={() => { setGroupToolsOpen(false); setPage('analytics'); }}><span className="group-tool-icon"><BarChart3 size={17} /></span><span><strong>Group insights</strong><small>See spending and category breakdowns</small></span><ChevronRight size={16} /></button>
+                  <button type="button" className="group-tool-action" onClick={() => { setGroupToolsOpen(false); exportData(); }}><span className="group-tool-icon"><Download size={17} /></span><span><strong>Export CSV</strong><small>Download group expense data</small></span><ChevronRight size={16} /></button>
+                  <button type="button" className="group-tool-action" onClick={() => { setGroupToolsOpen(false); window.print(); }}><span className="group-tool-icon"><Download size={17} /></span><span><strong>Save PDF</strong><small>Print a copy of this group</small></span><ChevronRight size={16} /></button>
+                  <div className="group-tool-danger-zone"><button type="button" className="group-tool-action danger" disabled={debts(group).length > 0 || pending.includes(group.id) || (!demo && (!online || group.createdBy !== me))} title={debts(group).length ? 'Settle all balances before deleting this group' : pending.includes(group.id) ? 'Sync pending changes before deleting this group' : !demo && group.createdBy !== me ? 'Only the group creator can delete it' : undefined} onClick={() => { setGroupToolsOpen(false); setDialog('delete-group'); }}><span className="group-tool-icon"><X size={17} /></span><span><strong>Delete group</strong><small>{debts(group).length ? 'Settle all balances first' : pending.includes(group.id) ? 'Sync changes before deleting' : 'Remove this group and its history'}</small></span><ChevronRight size={16} /></button></div>
+                </div>
+              </dialog>
+            </div>}
             <div className={`content-columns ${page === 'overview' && !group ? 'with-insights' : ''}`}>
               <section className="panel expense-panel">
                 <div className="panel-heading">
@@ -693,6 +728,14 @@ export default function App() {
     </Modal>}
     {dialog === 'group' && <Modal title="Good things start with a group." close={() => setDialog(null)}>
       <CreateGroup me={profile} onSave={g => { ledger.commit(g); setActive(g.id); setPage('groups'); setDialog('invite'); notify('Your group is ready. Add your people.'); }} />
+    </Modal>}
+    {dialog === 'delete-group' && group && <Modal title="Delete this group?" close={() => setDialog(null)}>
+      <p className="modal-intro">Delete {group.name} and its shared history for every member? This can’t be undone. All balances must be settled first.</p>
+      {debts(group).length > 0 && <p className="form-error" role="alert">This group still has outstanding balances. Record the payments before deleting it.</p>}
+      <div className="row"><button type="button" className="button danger" disabled={debts(group).length > 0 || pending.includes(group.id) || (!demo && (!online || group.createdBy !== me))} onClick={async () => {
+        try { await ledger.deleteGroup(group.id); setDialog(null); setActive(null); setPage('groups'); notify('Group deleted.'); }
+        catch (error) { ledger.setError((error as Error).message); }
+      }}>Delete group</button><button type="button" className="button" onClick={() => setDialog(null)}>Keep group</button></div>
     </Modal>}
     {dialog === 'defaults' && group && <Modal title="Your usual split, remembered." close={() => setDialog(null)}>
       <SplitDefaults group={group} save={value => { ledger.commit(audit({ ...group, defaultSplit: value }, 'Updated split defaults', group.name)); setDialog(null); notify('Default split saved for future expenses.'); }} />

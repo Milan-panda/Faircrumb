@@ -132,7 +132,7 @@ export function useLedger() {
     const before = state.current;
     if (!supabase || before.demo || !before.profile || !navigator.onLine)
       return;
-    const { data, error } = await supabase.from('ledger_groups').select('document,revision');
+    const { data, error } = await supabase.from('ledger_groups').select('document,revision,created_by');
     if (state.current.profile?.id !== before.profile.id || state.current.demo)
       return;
     if (error) {
@@ -141,7 +141,7 @@ export function useLedger() {
     }
     const current = state.current;
     const dirty = new Set(current.pending);
-    const remote = (data || []).map(r => ({ ...r.document, revision: r.revision }) as Group);
+    const remote = (data || []).map(r => ({ ...r.document, revision: r.revision, createdBy: r.created_by }) as Group);
     // Pending documents always win locally until the server acknowledges their revision.
     // Responses from older requests cannot roll a newer revision back.
     const oldById = new Map(current.groups.map(g => [g.id, g]));
@@ -211,16 +211,34 @@ export function useLedger() {
       throw new Error('Device storage is full. Export your data before adding more.');
     } publish({ ...current, groups: nextGroups, pending: nextPending });
   }
+  async function deleteGroup(id: string) {
+    const current = state.current;
+    if (!current.profile) throw new Error('Sign in to delete this group.');
+    if (current.pending.includes(id)) throw new Error('Sync this group before deleting it.');
+    if (current.demo) {
+      const groups = current.groups.filter(group => group.id !== id);
+      localStorage.setItem(storageKey(current.profile, true), JSON.stringify({ profile: current.profile, groups, pending: [] }));
+      publish({ ...current, groups });
+      return;
+    }
+    if (!supabase || !navigator.onLine) throw new Error('Connect to the internet to delete this shared group.');
+    const { error } = await supabase.rpc('delete_settled_group', { p_group: id });
+    if (error) throw error;
+    const latest = state.current;
+    const groups = latest.groups.filter(group => group.id !== id);
+    localStorage.setItem(storageKey(latest.profile!, false), JSON.stringify({ profile: latest.profile, groups, pending: latest.pending }));
+    publish({ ...latest, groups });
+  }
   const fetchNotificationGroup = useCallback(async (id: string) => {
     const before = state.current;
     if (!supabase || !before.profile || before.demo || !navigator.onLine) throw new Error('Connect to the internet to open this expense.');
     if (before.pending.includes(id)) throw new Error('Sync your pending changes before opening this update.');
-    const { data, error } = await supabase.from('ledger_groups').select('document,revision').eq('id', id).single();
+    const { data, error } = await supabase.from('ledger_groups').select('document,revision,created_by').eq('id', id).single();
     if (error || !data) throw new Error('This group is no longer available.');
     const current = state.current;
     if (current.profile?.id !== before.profile.id || current.demo) throw new Error('Your account changed. Open the notification again.');
     if (current.pending.includes(id)) throw new Error('Sync your pending changes before opening this update.');
-    const remote = { ...data.document, revision: data.revision } as Group;
+    const remote = { ...data.document, revision: data.revision, createdBy: data.created_by } as Group;
     const cached = current.groups.find(g => g.id === id);
     const target = cached && cached.revision > remote.revision ? cached : remote;
     publish({ ...current, groups: [target, ...current.groups.filter(g => g.id !== id)] }); return target;
@@ -304,8 +322,8 @@ export function useLedger() {
   }
   async function reloadCloud() {
     if (!supabase || state.current.demo)
-      return; const { data, error } = await supabase.from('ledger_groups').select('document,revision'); if (error)
-      throw error; publish({ ...state.current, pending: [], groups: (data || []).map(r => ({ ...r.document, revision: r.revision })) }); setError('');
+      return; const { data, error } = await supabase.from('ledger_groups').select('document,revision,created_by'); if (error)
+      throw error; publish({ ...state.current, pending: [], groups: (data || []).map(r => ({ ...r.document, revision: r.revision, createdBy: r.created_by })) }); setError('');
   }
   function resolveConflict(action: 'merge' | 'cloud') {
     if (!conflict || !state.current.profile) return;
@@ -335,5 +353,5 @@ export function useLedger() {
     setError('');
     if (action === 'merge') void sync();
   }
-  return { profile, groups, fetchNotificationGroup, respondToInvitation, security, refreshAccount, demo, ready, online, pending, error, setError, conflict, resolveConflict, commit, onboard, updateProfile, uploadReceipt, signOut, reloadCloud, sync, startDemo: () => { localStorage.setItem('splitfree-mode', 'demo'); apply(demoProfile, true); } };
+  return { profile, groups, fetchNotificationGroup, respondToInvitation, security, refreshAccount, demo, ready, online, pending, error, setError, conflict, resolveConflict, commit, deleteGroup, onboard, updateProfile, uploadReceipt, signOut, reloadCloud, sync, startDemo: () => { localStorage.setItem('splitfree-mode', 'demo'); apply(demoProfile, true); } };
 }

@@ -43,6 +43,7 @@ export type Group = {
   expenses: Expense[];
   audit: Audit[];
   revision: number;
+  createdBy?: string;
   defaultSplit?: SplitDefault;
 };
 export type Profile = Member & {

@@ -809,6 +809,88 @@ strong {
 .groups-section {
   margin-bottom:35px
 }
+.group-tools-overlay { position:fixed; inset:0; z-index:80 }
+.group-tools-backdrop {
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  background:var(--scrim);
+  animation:group-tools-fade .18s ease-out
+}
+.group-tools-drawer {
+  position:absolute;
+  inset:0 0 0 auto;
+  display:flex;
+  flex-direction:column;
+  width:min(420px,calc(100vw - 28px));
+  max-width:none;
+  max-height:none;
+  margin:0;
+  color:var(--ink);
+  background:var(--paper);
+  border-left:1px solid var(--line);
+  box-shadow:-20px 0 60px #14241d24;
+  animation:group-tools-slide-in .24s cubic-bezier(.2,.75,.25,1)
+}
+.group-tools-header {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:25px 26px 20px;
+  border-bottom:1px solid var(--line)
+}
+.group-tools-header .eyebrow { display:block; margin-bottom:5px; color:var(--text-tertiary); font-size:9px; letter-spacing:1.2px; text-transform:uppercase }
+.group-tools-header h2 { font-size:21px }
+.group-tools-content { overflow-y:auto; padding:19px 20px 30px }
+.group-tools-intro { margin-bottom:20px; color:var(--text-secondary); font-size:12px; line-height:1.6 }
+.group-tools-content>h3 { margin:19px 0 8px; color:var(--text-tertiary); font-family:inherit; font-size:9px; font-weight:750; letter-spacing:1px; text-transform:uppercase }
+.group-tool-action {
+  display:flex;
+  align-items:center;
+  width:100%;
+  min-height:65px;
+  gap:12px;
+  padding:10px 8px;
+  border-bottom:1px solid var(--line);
+  background:transparent;
+  text-align:left;
+  transition:background .15s ease
+}
+.group-tool-action:hover:not(:disabled) { background:var(--surface-soft) }
+.group-tool-action>span:nth-child(2) { display:grid; flex:1; gap:4px }
+.group-tool-action strong { font-size:12px; font-weight:700 }
+.group-tool-action small { color:var(--text-tertiary); font-size:10px }
+.group-tool-action>svg:last-child { color:var(--text-tertiary) }
+.group-tool-icon { display:grid; place-items:center; width:36px; height:36px; border-radius:10px; background:var(--wash-green); color:var(--green) }
+.group-tool-danger-zone { margin-top:24px; padding-top:9px; border-top:1px solid var(--line) }
+.group-tool-action.danger { color:var(--danger, #a64e3b) }
+.group-tool-action.danger .group-tool-icon { background:var(--wash-rose); color:var(--danger, #a64e3b) }
+@keyframes group-tools-slide-in { from { transform:translateX(28px); opacity:.7 } to { transform:translateX(0); opacity:1 } }
+@keyframes group-tools-fade { from { opacity:0 } to { opacity:1 } }
+.home-personal-card {
+  display:flex;
+  align-items:center;
+  gap:15px;
+  margin:0 0 24px;
+  padding:18px 20px;
+  border:1px solid var(--line);
+  border-radius:10px;
+  background:var(--paper)
+}
+.home-personal-icon {
+  display:grid;
+  place-items:center;
+  flex:0 0 42px;
+  height:42px;
+  border-radius:11px;
+  background:var(--wash-green);
+  color:var(--green)
+}
+.home-personal-copy { flex:1; min-width:0 }
+.home-personal-copy strong { font-size:13px; font-weight:700 }
+.home-personal-copy p { margin:4px 0 0; color:var(--text-tertiary); font-size:11px; line-height:1.5 }
+.home-personal-actions { display:flex; align-items:center; gap:16px }
 .content-columns {
   display:grid;
   grid-template-columns:minmax(0,1fr) 259px;
@@ -1444,6 +1526,49 @@ strong {
 .settlement-card>.row:nth-child(2)>strong {
   color:var(--accent)
 }
+.settlement-explanation {
+  margin:0 0 14px;
+  border-top:1px solid var(--line);
+  padding-top:12px
+}
+.settlement-explanation>summary {
+  width:max-content;
+  max-width:100%;
+  color:var(--green);
+  font-size:11px;
+  font-weight:650;
+  cursor:pointer
+}
+.settlement-explanation-body { padding-top:12px }
+.settlement-explanation-body>.helper { font-size:11px; line-height:1.6 }
+.settlement-position-list { display:grid; gap:7px; margin:12px 0 }
+.settlement-position {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:5px 12px;
+  align-items:center;
+  padding:9px 10px;
+  border-radius:7px;
+  background:var(--surface-soft);
+  font-size:10px
+}
+.settlement-position>strong { grid-column:1 / -1; font-size:11px }
+.settlement-position>span { color:var(--text-secondary) }
+.settlement-position>b { grid-column:1 / -1; font-size:10px }
+.settlement-match-note {
+  margin:12px 0 16px;
+  padding:10px;
+  border-left:2px solid var(--accent);
+  background:var(--surface-soft);
+  font-size:11px;
+  line-height:1.6
+}
+.settlement-explanation-body h4 { margin:0 0 8px; font-size:11px }
+.settlement-transaction-list { display:grid; gap:8px; list-style:none; padding:0; margin:0 }
+.settlement-transaction-list>li { padding:9px 10px; border:1px solid var(--line); border-radius:7px }
+.settlement-transaction-heading { display:flex; justify-content:space-between; gap:10px; font-size:11px }
+.settlement-transaction-list small { display:block; margin:4px 0 7px; color:var(--text-tertiary); font-size:9px }
+.settlement-transaction-list p { margin-top:4px; font-size:10px; line-height:1.5; color:var(--text-secondary) }
 .help-content p {
   font-size:12px;
   line-height:1.9;
@@ -2256,6 +2381,24 @@ strong {
   }
 }
 @media(max-width:760px) {
+  .group-tools-drawer {
+    inset:auto 0 0;
+    width:100%;
+    height:min(86dvh,760px);
+    border:0;
+    border-top:1px solid var(--line);
+    border-radius:18px 18px 0 0;
+    box-shadow:0 -20px 60px #14241d24;
+    animation:group-tools-rise .24s cubic-bezier(.2,.75,.25,1)
+  }
+  .group-tools-header { padding:18px 20px 14px }
+  .group-tools-content { padding:15px 16px max(24px,env(safe-area-inset-bottom)) }
+  .group-tools-intro { margin-bottom:12px }
+  .group-tool-action { min-height:62px }
+  @keyframes group-tools-rise { from { transform:translateY(25px); opacity:.7 } to { transform:translateY(0); opacity:1 } }
+  .home-personal-card { align-items:flex-start; flex-wrap:wrap; padding:16px }
+  .home-personal-copy { flex:1 1 calc(100% - 60px) }
+  .home-personal-actions { width:100%; padding-left:57px; flex-wrap:wrap; gap:12px }
   .sidebar {
     transform:translateX(-100%);
     width:250px;
