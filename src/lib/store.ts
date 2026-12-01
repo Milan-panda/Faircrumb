@@ -34,6 +34,7 @@ export function useLedger() {
   const [ready, setReady] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState<{ local: Group; remote: Group } | null>(null);
   const syncing = useRef(false);
   const [security, setSecurity] = useState(initialSecurity);
   const securityVersion = useRef(0);
@@ -83,6 +84,7 @@ export function useLedger() {
     } void boot(); return () => { alive = false; };
   }, [apply, publish]);
   useEffect(() => { const on = () => setOnline(true), off = () => setOnline(false); window.addEventListener('online', on); window.addEventListener('offline', off); return () => { window.removeEventListener('online', on); window.removeEventListener('offline', off); }; }, []);
+  useEffect(() => { setConflict(null); }, [profile?.id]);
   useEffect(() => {
     if (profile) {
       try {
@@ -161,7 +163,15 @@ export function useLedger() {
         if (state.current.profile?.id !== owner || state.current.demo)
           break;
         if (error) {
-          setError(error.message.includes('CONFLICT') ? 'A group changed on another device. Export your local data, then use “Reload cloud data” in Settings to resolve the conflict.' : error.message);
+          if (error.message.includes('CONFLICT')) {
+            const { data: latest, error: readError } = await supabase.from('ledger_groups').select('document,revision').eq('id', id).maybeSingle();
+            if (latest && state.current.profile?.id === owner) {
+              const remote = { ...latest.document, revision: latest.revision } as Group;
+              const local = state.current.groups.find(item => item.id === id);
+              if (local) setConflict({ local, remote });
+              setError('This group changed on another device. Review both versions below; your local copy is still saved on this device.');
+            } else setError(readError?.message || error.message);
+          } else setError(error.message);
           break;
         }
         const latest = state.current;
@@ -297,5 +307,33 @@ export function useLedger() {
       return; const { data, error } = await supabase.from('ledger_groups').select('document,revision'); if (error)
       throw error; publish({ ...state.current, pending: [], groups: (data || []).map(r => ({ ...r.document, revision: r.revision })) }); setError('');
   }
-  return { profile, groups, fetchNotificationGroup, respondToInvitation, security, refreshAccount, demo, ready, online, pending, error, setError, commit, onboard, updateProfile, uploadReceipt, signOut, reloadCloud, sync, startDemo: () => { localStorage.setItem('splitfree-mode', 'demo'); apply(demoProfile, true); } };
+  function resolveConflict(action: 'merge' | 'cloud') {
+    if (!conflict || !state.current.profile) return;
+    const current = state.current;
+    const ownerProfile = current.profile!;
+    let groups: Group[];
+    let pending: string[];
+    if (action === 'cloud') {
+      groups = current.groups.map(group => group.id === conflict.remote.id ? conflict.remote : group);
+      pending = current.pending.filter(id => id !== conflict.remote.id);
+    } else {
+      const local = current.groups.find(group => group.id === conflict.local.id) || conflict.local;
+      const expenses = new Map(conflict.remote.expenses.map(expense => [expense.id, expense]));
+      for (const expense of local.expenses) expenses.set(expense.id, expense);
+      const members = new Map(conflict.remote.members.map(member => [member.id, member]));
+      for (const member of local.members) members.set(member.id, member);
+      const merged: Group = { ...conflict.remote, ...local, revision: conflict.remote.revision,
+        members: [...members.values()], expenses: [...expenses.values()] };
+      groups = current.groups.map(group => group.id === merged.id ? merged : group);
+      pending = Array.from(new Set([...current.pending, merged.id]));
+    }
+    const next = { ...current, groups, pending };
+    try { localStorage.setItem(storageKey(ownerProfile, current.demo), JSON.stringify({ profile: ownerProfile, groups, pending })); }
+    catch { setError('Could not save the conflict choice to this device. Free storage and try again.'); return; }
+    publish(next);
+    setConflict(null);
+    setError('');
+    if (action === 'merge') void sync();
+  }
+  return { profile, groups, fetchNotificationGroup, respondToInvitation, security, refreshAccount, demo, ready, online, pending, error, setError, conflict, resolveConflict, commit, onboard, updateProfile, uploadReceipt, signOut, reloadCloud, sync, startDemo: () => { localStorage.setItem('splitfree-mode', 'demo'); apply(demoProfile, true); } };
 }

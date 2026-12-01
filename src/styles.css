@@ -808,6 +808,15 @@ strong {
 .panel-heading h2 {
   font-size:14px
 }
+.conflict-review { margin: 14px 0; border-color: var(--danger); }
+.conflict-review > p { margin: 10px 22px; color: var(--text-secondary); }
+.conflict-review > .helper { margin-top: 0; }
+.conflict-review > .row { padding: 0 22px 20px; flex-wrap: wrap; }
+.conflict-review .panel-heading { align-items: flex-start; }
+.conflict-review .panel-heading h2 { margin-top: 5px; }
+.conflict-diff { display: flex; flex-wrap: wrap; gap: 8px 24px; list-style: none; padding: 0 22px; margin: 14px 0; }
+.conflict-diff li { color: var(--text-secondary); }
+.conflict-diff strong { color: var(--ink); }
 .subtle-label {
   font-size:9px;
   letter-spacing:.3px;

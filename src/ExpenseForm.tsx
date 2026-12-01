@@ -28,6 +28,7 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
   const [paid, setPaid] = useState<Record<string, string>>(() => !existing && draft ? draft.paid : Object.fromEntries(existing?.splits.map(s => [s.memberId, String(s.paid / 100)]) || []));
   const [extra, setExtra] = useState(existing?.extra || draft?.extra || '0');
   const [error, setError] = useState('');
+  const [settlementReview, setSettlementReview] = useState(false);
   const [receipt, setReceipt] = useState(existing?.receipt || draft?.receipt || '');
   const [uploading, setUploading] = useState(false);
   const [draftSaved, setDraftSaved] = useState(true);
@@ -48,7 +49,7 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
   let preview: number[] = [];
   try {
     if (amount)
-      preview = splitAmounts(cents(amount), mode, selected.map(id => values[id] || (mode === 'SHARES' ? '1' : '0')), mode === 'ITEMIZED' ? (Number(extra) < 0 ? -cents(extra.slice(1)) : cents(extra)) : 0);
+      preview = splitAmounts(cents(amount), mode, selected.map(id => values[id] || (mode === 'SHARES' ? '1' : '0')), mode === 'ITEMIZED' ? (Number(extra) < 0 ? -cents(extra.slice(1)) : cents(extra)) : 0, selected);
   }
   catch { /* Preview is shown once all values are valid. */ }
   function submit(e: FormEvent) {
@@ -60,11 +61,17 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
         throw new Error('Give this expense a description.');
       if (!selected.length)
         throw new Error('Choose at least one participant.');
-      const shares = splitAmounts(total, mode, selected.map(id => values[id] || (mode === 'SHARES' ? '1' : '0')), mode === 'ITEMIZED' ? (Number(extra) < 0 ? -cents(extra.slice(1)) : cents(extra)) : 0);
+      const shares = splitAmounts(total, mode, selected.map(id => values[id] || (mode === 'SHARES' ? '1' : '0')), mode === 'ITEMIZED' ? (Number(extra) < 0 ? -cents(extra.slice(1)) : cents(extra)) : 0, selected);
       const payments = multi ? group.members.map(m => cents(paid[m.id] || '0')) : group.members.map(m => m.id === payer ? total : 0);
       if (payments.reduce((a, b) => a + b, 0) !== total)
         throw new Error('Payer amounts must add up to the bill total.');
-      const saved = onSave(group, { id: existing?.id || uid(), description: description.trim(), amount: total, category, date, splitType: mode, excluded, splitValues: values, extra, ...(receipt ? { receipt } : {}), splits: group.members.map((m, i) => ({ memberId: m.id, paid: payments[i], owed: shares[selected.indexOf(m.id)] || 0 })) });
+      const nextExpense = { id: existing?.id || uid(), description: description.trim(), amount: total, category, date, splitType: mode, excluded, splitValues: values, extra, ...(receipt ? { receipt } : {}), splits: group.members.map((m, i) => ({ memberId: m.id, paid: payments[i], owed: shares[selected.indexOf(m.id)] || 0 })) };
+      const changesBalance = !!existing && (existing.amount !== nextExpense.amount || JSON.stringify(existing.splits) !== JSON.stringify(nextExpense.splits));
+      if (changesBalance && group.expenses.some(expense => expense.splitType === 'SETTLEMENT') && !settlementReview) {
+        setSettlementReview(true);
+        return;
+      }
+      const saved = onSave(group, nextExpense);
       if (!saved) throw new Error(existing ? 'Changes were not saved. Keep this form open and try again.' : 'Expense could not be saved. Your draft is retained.');
       if (saved && !existing) { try { localStorage.removeItem(draftKey(me)); } catch {/* Saved ledger takes priority over draft cleanup. */ } }
     }
@@ -98,6 +105,7 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
         <select value={category} onChange={e => setCategory(e.target.value)}>{categories.map(c => <option key={c}>{c}</option>)}</select>
       </Field>
     </div>
+    {settlementReview && <p className="confirmation-notice" role="status">This group has settlement records. Saving these balance changes will recalculate the current debt, but existing settlements will remain as recorded payments. Review them afterward.</p>}
     <div className="row spread">
       <span className="label">Paid by</span>
       <button type="button" className="text-button" onClick={() => setMulti(!multi)}>{multi ? <Minus size={14} /> : <Plus size={14} />} {multi ? 'Single payer' : 'Multiple payers'}</button>
@@ -116,7 +124,7 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
           <input type="checkbox" checked={index >= 0} onChange={() => setSelected(index >= 0 ? selected.filter(id => id !== m.id) : [...selected, m.id])} />
           <Avatar member={m} small />{m.name}{m.id === me && <small>you</small>}</label>{index >= 0 && (mode === 'EQUAL' ? <span className="split-value">{preview.length ? money(preview[index]) : '—'}</span> : <div className="row">
             <input aria-label={`${m.name} ${mode === 'PERCENT' ? 'percentage' : 'share'}`} inputMode="decimal" placeholder={mode === 'SHARES' ? '1' : '0'} value={values[m.id] || ''} onChange={e => setValues({ ...values, [m.id]: e.target.value })} />{mode === 'PERCENT' ? '%' : mode === 'SHARES' ? '×' : '₹'}</div>)}</div>;
-    })}</div>{preview.length > 0 && mode !== 'EQUAL' && <p className="helper">{selected.map((id, i) => `${group.members.find(m => m.id === id)?.name.split(' ')[0]}: ${money(preview[i])}`).join(' · ')}</p>}<label className="check-label">
+    })}</div>{preview.length > 0 && mode !== 'EQUAL' && <p className="helper">{selected.map((id, i) => `${group.members.find(m => m.id === id)?.name.split(' ')[0]}: ${money(preview[i])}`).join(' · ')}. Any leftover paise go to the participant with the earliest profile ID.</p>}{preview.length > 0 && mode === 'EQUAL' && <p className="helper">Any leftover paise go to the participant with the earliest profile ID.</p>}<label className="check-label">
       <input type="checkbox" checked={excluded} onChange={e => setExcluded(e.target.checked)} />
       <span>Exclude from spending insights<small>For personal transfers or loans. Balances still count.</small>
       </span>
@@ -142,7 +150,7 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
             }
           }} />
           <small>{uploading ? 'Uploading receipt…' : !upload ? 'Connect Supabase to attach receipts.' : group.revision === 0 ? 'Let this group sync before attaching a receipt.' : 'JPG, PNG, WebP or PDF · up to 5 MB · requires internet'}</small>
-        </label>}</div>{error && <p className="form-error" role="alert">{error}</p>}<button className="button primary full" type="submit" disabled={uploading}>{existing ? 'Save changes' : 'Add expense'} <Plus size={17} />
+        </label>}</div>{error && <p className="form-error" role="alert">{error}</p>}<button className="button primary full" type="submit" disabled={uploading}>{settlementReview ? 'Confirm changes and update balances' : existing ? 'Save changes' : 'Add expense'} <Plus size={17} />
     </button>
   </form>;
 }

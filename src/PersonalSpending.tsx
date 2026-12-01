@@ -229,14 +229,14 @@ export default function PersonalSpending({ groups, profileId, demo, online, open
   const [month, setMonth] = useState(today.slice(0, 7));
   const [source, setSource] = useState<Source>('all');
   const [editor, setEditor] = useState<Editor | 'budget' | null>(null);
-  const { expenses, budgets, accounts, transfers, loading, available, error, retry, change, saveBudget, saveAccount, deleteAccount, saveTransfer } = usePersonalExpenses(profileId, demo, online, month);
+  const { expenses, budgets, accounts, transfers, loading, available, canEdit: dataCanEdit, pending, error, retry, change, saveBudget, saveAccount, deleteAccount, saveTransfer } = usePersonalExpenses(profileId, demo, online, month);
   const entries = monthlySpending(expenses, groups, profileId, month, accounts, transfers);
   const spending = entries.filter(entry => entry.source !== 'transfer' && !isIncome(entry));
   const incomeTotal = entries.filter(isIncome).reduce((sum, entry) => sum + spendingAmount(entry), 0);
   const groupTotal = spending.reduce((sum, entry) => sum + (entry.source === 'group' ? entry.share : 0), 0);
   const total = spending.reduce((sum, entry) => sum + spendingAmount(entry), 0);
   const recurring = expenses.filter(expense => expense.repeats_monthly);
-  const canEdit = demo || online;
+  const canEdit = dataCanEdit;
   const balances = accountRecords(accounts, expenses, transfers);
   const monthName = new Date(month + '-01T12:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 
@@ -266,7 +266,8 @@ export default function PersonalSpending({ groups, profileId, demo, online, open
       </div>
     </header>
     {!canEdit && <p className="confirmation-notice">You’re offline. Showing available transactions. Reconnect to make changes.</p>}
-    {error && <p className="form-error" role="alert">Could not load personal data. {error} <button type="button" className="text-button" disabled={!online} onClick={retry}>Retry</button></p>}
+    {pending > 0 && !error && <p className="confirmation-notice" role="status">{online ? 'Personal changes are waiting to sync.' : 'Personal changes are saved on this device and will sync when you reconnect.'} {pending} pending.</p>}
+    {error && <p className="form-error" role="alert">{pending ? `Could not sync ${pending} personal change${pending === 1 ? '' : 's'}.` : 'Could not refresh personal data.'} {error} <button type="button" className="text-button" disabled={!online} onClick={retry}>Retry</button></p>}
     <section className="panel personal-accounts">
       <div className="personal-activity-heading"><div><h2>Accounts</h2><p className="helper">Balances include linked income, expenses, and transfers.</p></div></div>
       {balances.length ? <ul>{balances.map(account => <li key={account.id}>

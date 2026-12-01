@@ -17,11 +17,13 @@ import NotificationsPage from './NotificationsPage';
 const PersonalSpending = lazy(() => import('./PersonalSpending'));
 import { useNotifications } from './lib/notifications';
 import InvitePanel from './InvitePanel';
-import { readInviteLink, clearInviteLink, inviteRpc, type GroupInvite } from './lib/invites';
+import { readInviteLink, clearInviteLink, inviteRpc, type EmailInvitePreview, type GroupInvite } from './lib/invites';
 import SettlementCard from './SettlementCard';
 import { balances, categories, categoryIcons, debts, exportCsv, lensAmount, money, localDate, restorableExpense, uid, type Expense, type Group, type Audit, type Member } from './lib/domain';
+import { mergeDemoPersonal, overlayPendingPersonal, queueMissingPersonal, readLocalPersonalBackup, validateBackup } from './lib/backup';
 type Page = 'personal' | 'overview' | 'groups' | 'friends' | 'activity' | 'analytics' | 'settings' | 'admin' | 'notifications';
 type Dialog = 'expense' | 'group' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | null;
+type InvitePreviewState = Omit<EmailInvitePreview, 'status'> & { token: string; status: EmailInvitePreview['status'] | 'loading' | 'unavailable' };
 const groupSymbols: Record<string, string> = { trip: '🏖️', home: '🪴', food: '☕', couple: '💛', other: '✨' };
 const navItems: {
   id: Page;
@@ -29,9 +31,21 @@ const navItems: {
   icon: typeof Home;
 }[] = [{ id: 'overview', label: 'Overview', icon: Home }, { id: 'personal', label: 'Personal', icon: Wallet }, { id: 'groups', label: 'Your groups', icon: FolderHeart }, { id: 'friends', label: 'Friends', icon: Users }, { id: 'activity', label: 'Activity', icon: Clock3 }, { id: 'analytics', label: 'Insights', icon: BarChart3 }];
 function download(name: string, text: string, type = 'text/csv') { const url = URL.createObjectURL(new Blob([text], { type })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
+function compareGroupCopies(local: Group, remote: Group) {
+  const localExpenses = new Map(local.expenses.map(expense => [expense.id, expense]));
+  const remoteExpenses = new Map(remote.expenses.map(expense => [expense.id, expense]));
+  return {
+    localOnly: local.expenses.filter(expense => !remoteExpenses.has(expense.id)),
+    cloudOnly: remote.expenses.filter(expense => !localExpenses.has(expense.id)),
+    changedBoth: local.expenses.filter(expense => {
+      const cloud = remoteExpenses.get(expense.id);
+      return cloud && JSON.stringify(expense) !== JSON.stringify(cloud);
+    }),
+  };
+}
 export default function App() {
   const ledger = useLedger();
-  const { profile, groups, demo, online, pending } = ledger;
+  const { profile, groups, demo, online, pending, conflict } = ledger;
   const notifications = useNotifications(profile?.id, demo, online);
   const unread = notifications.feed.unread + (notifications.feed.invites?.length ?? 0);
   const admin = useAdminAccess(profile?.id, demo);
@@ -51,6 +65,7 @@ export default function App() {
   const [period, setPeriod] = useState('all');
   const install = usePwaInstall();
   const [incoming, setIncoming] = useState(readInviteLink);
+  const [invitePreview, setInvitePreview] = useState<InvitePreviewState | null>(null);
   const [inviteLookup, setInviteLookup] = useState<{ token: string; owner: string; invite?: GroupInvite; error?: string } | null>(null);
   const [responding, setResponding] = useState(false);
   const [responseError, setResponseError] = useState('');
@@ -60,6 +75,16 @@ export default function App() {
     window.addEventListener('hashchange', readLink);
     return () => window.removeEventListener('hashchange', readLink);
   }, []);
+  useEffect(() => {
+    if (!incoming) { setInvitePreview(null); return; }
+    if (!online || demo) { setInvitePreview({ token: incoming, status: 'unavailable' }); return; }
+    let active = true;
+    setInvitePreview({ token: incoming, status: 'loading' });
+    void inviteRpc<EmailInvitePreview>('preview_email_invite', { p_token: incoming })
+      .then(preview => { if (active) setInvitePreview({ ...preview, token: incoming }); })
+      .catch(() => { if (active) setInvitePreview({ token: incoming, status: 'unavailable' }); });
+    return () => { active = false; };
+  }, [incoming, online, demo]);
   useEffect(() => {
     const owner = profile?.id;
     if (!incoming || !owner || demo || !online) return;
@@ -74,6 +99,7 @@ export default function App() {
     clearInviteLink();
     setIncoming(null);
     setInviteLookup(null);
+    setInvitePreview(null);
     setResponseError('');
   }
 
@@ -147,10 +173,14 @@ export default function App() {
     </div>;
   if (incoming && profile && !demo) {
     const { invite, error } = inviteLookup?.token === incoming && inviteLookup.owner === profile.id ? inviteLookup : {};
+    const preview = invitePreview?.token === incoming ? invitePreview : null;
+    const inactiveInviteMessage = preview?.status === 'revoked' ? `This invitation was revoked. The link was sent to ${preview.email}. You can continue to faircrumb, but this link cannot add you to the group.`
+      : preview?.status === 'expired' ? `This invitation expired. The link was sent to ${preview.email}. You can continue to faircrumb, but this link cannot add you to the group.`
+        : preview?.status === 'declined' ? `This invitation was declined. It was sent to ${preview.email}.` : preview?.status === 'accepted' ? `This invitation has already been accepted by ${preview.email}.` : '';
     return <main className="invite-landing">
       <img src="/icon.svg" width="56" height="56" alt="faircrumb" />
       <h1>{invite ? `Invitation to ${invite.groupName}` : 'Group invitation'}</h1>
-      <p>{!online ? 'Connect to the internet to respond to this invitation.' : error || (invite ? `Invited by ${invite.inviterName}` : 'Loading invitation…')}</p>
+      {inactiveInviteMessage ? <p className="confirmation-notice" role="status">{inactiveInviteMessage}</p> : <p>{!online ? 'Connect to the internet to respond to this invitation.' : error || (invite ? `Invited by ${invite.inviterName}` : 'Loading invitation…')}</p>}
       {responseError && <p className="form-error" role="alert">{responseError}</p>}
       {error && <div className="row">
         <button type="button" className="button" onClick={() => { setInviteLookup(null); setInviteAttempt(a => a + 1); }}>Try again</button>
@@ -173,10 +203,71 @@ export default function App() {
     </main>;
   }
   if (!profile)
-    return <Onboarding invitation={!!incoming} onStart={ledger.onboard} demo={ledger.startDemo} error={ledger.error} install={install} />;
+    return <Onboarding invitation={!!incoming} invitePreview={invitePreview?.token === incoming ? invitePreview : null} onStart={ledger.onboard} demo={ledger.startDemo} error={ledger.error} install={install} />;
+  const activeProfile = profile;
   const greet = new Date().getHours() < 12 ? 'Good morning' : new Date().getHours() < 17 ? 'Good afternoon' : 'Good evening';
   const memberName = (g: Group, id: string) => g.members.find(m => m.id === id)?.name || 'Member';
   const exportData = () => { download('faircrumb-expenses.csv', exportCsv(selectedGroups)); notify('CSV exported. Yours, always.'); };
+  async function exportBackup() {
+    let personal = readLocalPersonalBackup(activeProfile.id, demo);
+    if (!demo && online && supabase) {
+      const [expenses, budgets, accounts, transfers] = await Promise.all([
+        supabase.from('personal_expenses').select('id,description,amount,category,date,kind,repeats_monthly,repeat_until,account_id').eq('profile_id', activeProfile.id),
+        supabase.from('personal_budgets').select('month,category,amount').eq('profile_id', activeProfile.id),
+        supabase.from('personal_accounts').select('id,name,kind,opening_balance').eq('profile_id', activeProfile.id),
+        supabase.from('personal_transfers').select('id,from_account,to_account,amount,date,description').eq('profile_id', activeProfile.id),
+      ]);
+      for (const result of [expenses, budgets, accounts, transfers]) if (result.error) throw result.error;
+      personal = {
+        expenses: expenses.data || [],
+        budgets: (budgets.data || []).map(item => ({ ...item, month: item.month.slice(0, 7) })),
+        accounts: accounts.data || [],
+        transfers: (transfers.data || []).map(item => ({ ...item, kind: 'transfer' as const })),
+      };
+      personal = overlayPendingPersonal(activeProfile.id, personal, readLocalPersonalBackup(activeProfile.id, false));
+    }
+    download('faircrumb-backup.json', JSON.stringify({ format: 'faircrumb-backup', version: 1, exportedAt: new Date().toISOString(), profile: activeProfile, groups, pendingGroups: pending, personal }, null, 2), 'application/json');
+    notify(demo || online ? 'Full backup exported.' : 'Backup exported from this device. Personal data may include only months cached here.');
+  }
+  async function restoreBackup(file: File) {
+    const backup = validateBackup(JSON.parse(await file.text()), activeProfile.id);
+    let currentPersonal = readLocalPersonalBackup(activeProfile.id, demo);
+    if (!demo && online && supabase) {
+      const [expenses, budgets, accounts, transfers] = await Promise.all([
+        supabase.from('personal_expenses').select('id,description,amount,category,date,kind,repeats_monthly,repeat_until,account_id').eq('profile_id', activeProfile.id),
+        supabase.from('personal_budgets').select('month,category,amount').eq('profile_id', activeProfile.id),
+        supabase.from('personal_accounts').select('id,name,kind,opening_balance').eq('profile_id', activeProfile.id),
+        supabase.from('personal_transfers').select('id,from_account,to_account,amount,date,description').eq('profile_id', activeProfile.id),
+      ]);
+      for (const result of [expenses, budgets, accounts, transfers]) if (result.error) throw result.error;
+      currentPersonal = overlayPendingPersonal(activeProfile.id, {
+        expenses: expenses.data || [],
+        budgets: (budgets.data || []).map(item => ({ ...item, month: item.month.slice(0, 7) })),
+        accounts: accounts.data || [],
+        transfers: (transfers.data || []).map(item => ({ ...item, kind: 'transfer' as const })),
+      }, currentPersonal);
+    }
+    let groupCount = 0;
+    for (const imported of backup.groups) {
+      const current = groups.find(group => group.id === imported.id);
+      if (!current) {
+        ledger.commit({ ...imported, revision: demo ? imported.revision : 0 });
+        groupCount++;
+        continue;
+      }
+      const members = new Map(current.members.map(member => [member.id, member]));
+      for (const member of imported.members) if (!members.has(member.id)) members.set(member.id, member);
+      const expenses = new Map(current.expenses.map(expense => [expense.id, expense]));
+      for (const expense of imported.expenses) if (!expenses.has(expense.id)) expenses.set(expense.id, expense);
+      if (members.size !== current.members.length || expenses.size !== current.expenses.length) {
+        ledger.commit({ ...current, members: [...members.values()], expenses: [...expenses.values()] });
+        groupCount++;
+      }
+    }
+    const personalCount = demo ? mergeDemoPersonal(backup.personal, currentPersonal) : queueMissingPersonal(activeProfile.id, backup.personal, currentPersonal);
+    notify(`Merged backup: ${groupCount} group${groupCount === 1 ? '' : 's'} updated and ${personalCount} Personal record${personalCount === 1 ? '' : 's'} ${demo ? 'restored' : 'queued for sync'}.`);
+    if (!demo && personalCount) setPage('personal');
+  }
   return <div className="app-shell">
     <a href="#main" className="skip-link">Skip to content</a>
     <aside className={`sidebar ${mobile ? 'open' : ''}`}>
@@ -266,6 +357,24 @@ export default function App() {
           <X size={16} />
         </button>
       </div>}
+      {conflict && (() => {
+        const changes = compareGroupCopies(conflict.local, conflict.remote);
+        return <section className="panel conflict-review" aria-labelledby="conflict-heading">
+          <div className="panel-heading"><div><span className="subtle-label">SYNC CONFLICT · {conflict.local.name}</span><h2 id="conflict-heading">Choose how to resolve these copies</h2></div></div>
+          <p>Your local copy is still saved on this device. The cloud copy changed on another device. Review the differences, then merge both copies or use the cloud version.</p>
+          <ul className="conflict-diff">
+            <li><strong>{changes.localOnly.length}</strong> expense{changes.localOnly.length === 1 ? '' : 's'} only on this device</li>
+            <li><strong>{changes.cloudOnly.length}</strong> expense{changes.cloudOnly.length === 1 ? '' : 's'} only in the cloud</li>
+            <li><strong>{changes.changedBoth.length}</strong> expense{changes.changedBoth.length === 1 ? '' : 's'} edited in both copies</li>
+          </ul>
+          {!!changes.changedBoth.length && <p className="helper">If you merge, the local edit wins for an expense edited in both copies. Cloud-only expenses are kept. Group name and split defaults use the local copy.</p>}
+          <div className="row">
+            <button type="button" className="button primary" disabled={!online} onClick={() => ledger.resolveConflict('merge')}>Merge both copies</button>
+            <button type="button" className="button danger" disabled={!online} onClick={() => ledger.resolveConflict('cloud')}>Use cloud copy</button>
+            <button type="button" className="button" onClick={() => download(`faircrumb-conflict-${conflict.local.id}.json`, JSON.stringify({ local: conflict.local, cloud: conflict.remote }, null, 2), 'application/json')}>Download both copies</button>
+          </div>
+        </section>;
+      })()}
       {!demo && !ledger.security.checking && !ledger.security.hasPassword && <div className="account-reminder">
         <ShieldCheck size={16} />
         <span>{ledger.security.pendingEmail ? 'Confirm your email, then finish setting your password.' : 'This account is not yet protected with a password. Secure it before clearing browser data or changing devices.'}</span>
@@ -290,7 +399,7 @@ export default function App() {
             <h1>Admin access required</h1>
             <p className="helper">{admin.checking ? 'Checking your verified email with the server…' : admin.error || 'The server has not authorized this account.'}</p>
             <button type="button" className="button" onClick={() => void admin.check()}>Check access</button>
-          </div>) : page === 'settings' ? <SettingsPage security={ledger.security} refreshAccount={ledger.refreshAccount} profile={profile} demo={demo} online={online} pending={pending.length} update={ledger.updateProfile} signOut={ledger.signOut} notify={notify} exportData={() => download('faircrumb-backup.json', JSON.stringify({ profile, groups }, null, 2), 'application/json')} reload={ledger.reloadCloud} install={install} /> : page === 'analytics' ? <>
+          </div>) : page === 'settings' ? <SettingsPage security={ledger.security} refreshAccount={ledger.refreshAccount} profile={profile} demo={demo} online={online} pending={pending.length} update={ledger.updateProfile} signOut={ledger.signOut} notify={notify} exportData={exportBackup} restoreBackup={restoreBackup} reload={ledger.reloadCloud} install={install} /> : page === 'analytics' ? <>
             <PageHeading eyebrow="A LITTLE CLARITY GOES A LONG WAY" title="Your money, in perspective." subtitle="What you paid and what you actually spent. Finally, separate." actions={<>
               <button type="button" className="button" onClick={() => window.print()}>
                 <Download size={16} /> Save PDF</button>
@@ -562,7 +671,7 @@ export default function App() {
           <button type="button" className="button grow" onClick={() => { if (page !== 'personal') setActive(detail.group.id); setEditing(detail.expense); setDialog('expense'); }}>Edit expense</button>
           <button type="button" className="button danger" onClick={() => setConfirmDelete(true)}>Delete</button>
         </div>}{detail.expense.splitType === 'SETTLEMENT' && detail.expense.splits.some(s => s.memberId === me && (s.paid > 0 || s.owed > 0)) && <button type="button" className="button danger full" onClick={() => setConfirmDelete(true)}>Undo payment record</button>}{confirmDelete && <div className="delete-confirm">
-          <p>{detail.expense.splitType === 'SETTLEMENT' ? 'Undo this payment record? The debt returns. This does not refund or reverse any real transfer.' : 'Delete this expense? Balances will update. You can restore it from Activity.'}</p>
+          <p>{detail.expense.splitType === 'SETTLEMENT' ? 'Undo this payment record? The debt returns. This does not refund or reverse any real transfer.' : groups.find(group => group.id === detail.group.id)?.expenses.some(expense => expense.splitType === 'SETTLEMENT') ? 'This group has settlement records. Deleting this expense recalculates the balance, but does not alter those records. Review the remaining balance afterward. You can restore the expense from Activity.' : 'Delete this expense? Balances will update. You can restore it from Activity.'}</p>
           <button type="button" className="button danger" onClick={() => { const latest = groups.find(g => g.id === detail.group.id)!; ledger.commit(audit({ ...latest, expenses: latest.expenses.filter(e => e.id !== detail.expense.id) }, detail.expense.splitType === 'SETTLEMENT' ? 'Reversed payment' : 'Deleted expense', `${detail.expense.description} · ${money(detail.expense.amount)}`, { expenseId: detail.expense.id, before: detail.expense })); setDialog(null); notify(detail.expense.splitType === 'SETTLEMENT' ? 'Payment record undone. No money was moved.' : 'Expense deleted. Restore it from Activity.'); }}>{detail.expense.splitType === 'SETTLEMENT' ? 'Yes, undo record' : 'Yes, delete expense'}</button>
           <button type="button" className="text-button" onClick={() => setConfirmDelete(false)}>Keep it</button>
         </div>}{detail.expense.receipt && <ReceiptLink path={detail.expense.receipt} />}<h4>Group history</h4>{detail.group.audit.filter(a => (a.expenseId === detail.expense.id || (!a.expenseId && a.description.includes(detail.expense.description)))).map(a => <p className="helper" key={a.id}>{a.actor} · {a.action} · {new Date(a.at).toLocaleString()}<br />{a.description}</p>)}{!detail.group.audit.some(a => (a.expenseId === detail.expense.id || (!a.expenseId && a.description.includes(detail.expense.description)))) && <p className="helper">No recorded edits for this expense.</p>}</Modal>}
@@ -598,8 +707,9 @@ function PageHeading({ eyebrow, title, subtitle, actions }: {
       <p>{subtitle}</p>
     </div>{actions && <div className="heading-actions">{actions}</div>}</div>;
 }
-function Onboarding({ onStart, demo, error, install, invitation = false }: {
+function Onboarding({ onStart, demo, error, install, invitation = false, invitePreview }: {
   invitation?: boolean;
+  invitePreview?: InvitePreviewState | null;
   install: InstallController;
   onStart: (name: string, email: string, password: string, login: boolean) => Promise<string>;
   demo: () => void;
@@ -613,6 +723,7 @@ function Onboarding({ onStart, demo, error, install, invitation = false }: {
   const [passwordVisible, setPasswordVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [issue, setIssue] = useState('');
+  useEffect(() => { if (invitePreview?.email) setEmail(invitePreview.email); }, [invitePreview?.email]);
   async function submit(e: FormEvent) {
     e.preventDefault();
     setPasswordVisible(false);
@@ -669,7 +780,12 @@ function Onboarding({ onStart, demo, error, install, invitation = false }: {
       <div className="welcome-appearance">
         <ThemeToggle />
       </div>
-      <div className="onboarding-card">{invitation && <p className="confirmation-notice">Sign in or create an account using the email this group invitation was sent to.</p>}
+      <div className="onboarding-card">{invitation && (!invitePreview || invitePreview.status === 'loading' || invitePreview.status === 'unavailable' || invitePreview.status === 'invalid') && <p className="confirmation-notice">{invitePreview?.status === 'loading' ? 'Checking this group invitation…' : invitePreview?.status === 'invalid' ? 'This invitation link could not be found. You can still create an account.' : invitePreview?.status === 'unavailable' ? 'Connect to check this invitation. You can still create an account.' : 'Sign in or create an account using the email this group invitation was sent to.'}</p>}
+        {invitePreview?.status === 'active' && <p className="confirmation-notice" role="status">You’re invited to {invitePreview.groupName || 'a group'}{invitePreview.inviterName ? ` by ${invitePreview.inviterName}` : ''}. Continue with {invitePreview.email}; this email is locked to the invitation.</p>}
+        {invitePreview?.status === 'expired' && <p className="form-error" role="status">This invitation link has expired. The invited email is filled in, but you can change it. You can still create an account; this link will not add you to the group.</p>}
+        {invitePreview?.status === 'revoked' && <p className="form-error" role="status">This invitation link was revoked. The invited email is filled in, but you can change it. You can still create an account; this link will not add you to the group.</p>}
+        {invitePreview?.status === 'declined' && <p className="form-error" role="status">This invitation was declined. The invited email is filled in, but you can change it and still create an account.</p>}
+        {invitePreview?.status === 'accepted' && <p className="confirmation-notice" role="status">This invitation was already accepted. The invited email is filled in; you can still sign in or create an account.</p>}
         <InstallPromotion controller={install} />
         <span className="pill">
           <Leaf size={13} /> A LITTLE LESS FRICTION</span>
@@ -680,7 +796,7 @@ function Onboarding({ onStart, demo, error, install, invitation = false }: {
             <input autoComplete="name" placeholder="Alex Morgan" maxLength={60} required value={name} onChange={e => setName(e.target.value)} />
           </Field>}
           <Field label="Email">
-            <input type="email" autoComplete="email" placeholder="you@example.com" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} />
+            <input type="email" autoComplete="email" placeholder="you@example.com" required maxLength={254} readOnly={invitePreview?.status === 'active' || invitation && invitePreview?.status === 'loading'} value={email} onChange={e => setEmail(e.target.value)} />
           </Field>
           <div className="field">
             <span><label htmlFor="onboarding-password">Password</label></span>
@@ -825,7 +941,7 @@ function Analytics({ groups, me, lens, period }: {
     </div>
   </>;
 }
-function SettingsPage({ security, refreshAccount, profile, demo, online, pending, update, signOut, notify, exportData, reload, install }: {
+function SettingsPage({ security, refreshAccount, profile, demo, online, pending, update, signOut, notify, exportData, restoreBackup, reload, install }: {
   security: AccountSecurity;
   refreshAccount: () => Promise<void>;
   profile: Member & {
@@ -837,7 +953,8 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
   update: (n: string, u: string, p: string, email?: string, username?: string) => Promise<void>;
   signOut: () => Promise<void>;
   notify: (s: string) => void;
-  exportData: () => void;
+  exportData: () => Promise<void>;
+  restoreBackup: (file: File) => Promise<void>;
   reload: () => Promise<void>;
   install: InstallController;
 }) {
@@ -852,6 +969,7 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmation, setConfirmation] = useState('');
+  const [backupFile, setBackupFile] = useState<File | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [leaving, setLeaving] = useState(false);
   async function run(action: () => Promise<void>) {
@@ -914,9 +1032,17 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
         <ThemeSettings />
         <section className="panel settings-panel">
           <h3>Your data belongs to you.</h3>
-          <p className="helper">Export a full local backup, including group history. CSV and PDF reports are available from your groups and insights.</p>
-          <button type="button" className="button full" onClick={exportData}>
+          <p className="helper">Export your groups and Personal data as JSON. Restore merges records that are missing and keeps current records when IDs overlap.</p>
+          <button type="button" className="button full" disabled={busy} onClick={() => void run(exportData)}>
             <Download size={16} />Export JSON backup</button>
+          <Field label="Restore from backup" hint="Only backups for this same profile can be restored. Imported Personal records are queued for sync.">
+            <input type="file" accept="application/json,.json" disabled={busy} onChange={event => setBackupFile(event.currentTarget.files?.[0] ?? null)} />
+          </Field>
+          <button type="button" className="button full" disabled={busy || !backupFile} onClick={() => void run(async () => {
+            if (!backupFile) return;
+            await restoreBackup(backupFile);
+            setBackupFile(null);
+          })}>Merge backup into this profile</button>
           <div className="sync-detail">
             <Cloud size={17} />{demo ? 'Local demo' : `${pending} groups waiting to sync`}</div>{!demo && <>
               <button type="button" className="text-button danger" disabled={!online || busy} onClick={() => setConfirm(true)}>Reload cloud data</button>{confirm && <div className="delete-confirm">

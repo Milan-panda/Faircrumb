@@ -24,6 +24,8 @@ Open the URL printed by Vite. Without Supabase credentials, select **Explore the
 
 The migration enables RLS, denies direct mutations, generates audit history on the server, canonicalizes member identities, checks that all split totals balance, and checks revisions on every group write. Only group members can read group ledgers. Claims are hashed in a private schema, which is not exposed to browser clients.
 
+Every group member can edit the shared ledger, including another member’s expenses; there are no separate administrator and member roles within a group. Expense edits and deletions are attributed to the acting member in server-generated group history.
+
 ## Deploy to Vercel
 
 The included `vercel.json` configures Vite, dependency installation, the full production build (including the service worker), `dist` output, navigation fallback and service-worker revalidation.
@@ -44,6 +46,7 @@ For automatic deployment on future pushes, put this folder in a Git repository a
 - Shared default splits per group, recoverable expense drafts, partial-payment review, participant-only payment undo and deleted-expense restoration.
 - Ghost creation with private claim tokens; local demo with sample groups.
 - Equal, exact, percentage, shares and itemized proportional extras/discount splits; multiple payers and selectable participants.
+- Split amounts use integer paise. Weighted rounding distributes leftover paise by largest fractional remainder, with ties broken by participant profile ID.
 - Add/edit/delete expenses, server-generated edit and deletion audit history.
 - Per-group debt simplification, manual settlement records, UPI deep links when a payee has a UPI ID.
 - Instant expense search, category filters, friend balances and activity feed.
@@ -70,8 +73,8 @@ Appearance is available from the sun/moon button on onboarding and in the app he
 ## Boundaries and next steps
 
 - This implementation stores one validated JSON document per group rather than the blueprint's normalized tables. It is suited to small friend groups; a group, including audit history, is capped at 1 MB, with up to 100 members. Migrate to normalized expenses/splits and an append-only operation queue for larger ledgers.
-- Concurrent changes to the same group cause a visible conflict; they do not silently merge. Offline sync runs while the app is open. JSON backups are readable exports; importing/merging them is not implemented.
-- Receipt OCR, recurring expenses, system push notifications, multi-currency conversion, cross-group netting and account deletion are not included. Group membership starts with an email invitation. UPI links initiate external payments; faircrumb cannot verify payment completion.
+- Concurrent changes to the same group cause a visible conflict. The conflict screen compares expense IDs and can merge both copies, with the local version winning when the same expense changed on both devices. Group documents still sync as a whole and remain capped at 1 MB. Offline sync runs while the app is open.
+- Receipt OCR, multi-currency conversion, cross-group netting and OS push notifications are not included. Recurring personal expenses are supported with an end date; pause and per-occurrence editing are not. Account deletion is blocked while activity is linked. Group membership starts with an email invitation. UPI links initiate external payments; faircrumb cannot verify payment completion.
 - CSV rows contain paid and owed shares. Printed reports use the browser's PDF destination, not a dedicated PDF renderer. The service worker only caches the app shell; it never intercepts Supabase API requests. Receipts require connectivity and are not included as binary files in JSON backups.
 - Passwords are managed by Supabase Auth. The browser retains auth sessions and local ledger data; use your own device and protect it. Signing out retains the per-profile cache so pending data can be recovered on that device.
 - Local verification used existing installed package copies through ignored symlinks because this session could not access the package registry. On another machine run `pnpm install` normally. No lockfile was generated; the validated direct dependency versions are listed in `DEVELOPMENT_LOG.md`.
@@ -107,13 +110,15 @@ See [the server-only Admin setup guide](docs/ADMIN_SETUP.md) for user, group and
 
 Group members create a copyable invitation link for an email address and share it themselves. New and existing users can open the link after signing in with that verified email. The invitation also appears in Notifications, including after independent signup. The recipient chooses Accept or Decline. Links expire after seven days, and the sender can revoke them or generate replacements.
 
+Invite links can prefill the recipient email before signup, and revoked or expired links explain their status while still allowing account creation. On an existing Supabase project, apply `supabase/migrations/202612010001_email_invite_preview.sql` before deploying this invite flow. The raw link token is kept on the inviter’s device so it can be copied or shared again; if that device no longer has it, create a replacement link, which revokes the prior active link.
+
 ### Personal spending
 
-Open **Personal** to record private expenses and income alongside your shares of group bills. Add and edit bank, cash, and credit card accounts, then link income and expenses to an account. Account balances include the opening balance, linked transactions, and transfers. Use **Transfer** to move money between accounts or **Pay card** to record a payment from a bank or cash account to a credit card; both appear in the transaction list but do not count as income or spending. Accounts with linked transactions cannot be deleted until those links are removed. Select a month to see spending, income less spending, and category budgets. Set category limits for that month or export its transactions as CSV. Group bills come directly from the shared ledger. Settlements and bills excluded from insights stay out of spending totals.
+Open **Personal** to record private expenses and income alongside your shares of group bills. Add and edit bank, cash, and credit card accounts, then link income and expenses to an account. Account balances include the opening balance, linked transactions, and transfers. Use **Transfer** to move money between accounts or **Pay card** to record a payment from a bank or cash account to a credit card; both appear in the transaction list but do not count as income or spending. Accounts with linked transactions cannot be deleted until those links are removed. Select a month to see spending, income less spending, and category budgets. Set category limits for that month or export its transactions as CSV. Personal changes are saved to a per-profile device cache and queued for retry after reconnecting. Group bills come directly from the shared ledger. Settlements and bills excluded from insights stay out of spending totals.
 
 Recurring expenses appear once a month on the original day or the last day of shorter months. Edits apply to the entire series. Set an end date to stop future occurrences while retaining earlier ones. Private changes require a cloud connection, and demo entries stay on the current device.
 
-Account tracking requires `supabase/migrations/202611300001_personal_accounts.sql`. Fresh installations apply it with the other migrations in filename order. Existing Supabase projects should apply this migration once before deploying the account-enabled frontend. Demo account and transfer data is stored locally in the browser.
+Account tracking requires `supabase/migrations/202611300001_personal_accounts.sql`. Fresh installations apply it with the other migrations in filename order. Existing Supabase projects should apply this migration once before deploying the account-enabled frontend. Settings can export groups and Personal data to a JSON backup and merge a backup into the same profile. Matching IDs keep the current record; missing records are restored. Online backups read all Personal data from Supabase; offline backups include Personal data cached on that device.
 
 ### In-app expense notifications
 

@@ -61,22 +61,23 @@ export function cents(value: string): number {
     throw new Error('Amount is too large.');
   return n;
 }
-export function allocate(total: number, weights: number[]): number[] {
+export function allocate(total: number, weights: number[], tieBreakers?: string[]): number[] {
   if (!Number.isSafeInteger(total) || total < 0 || !weights.length || weights.some(w => !Number.isFinite(w) || w < 0) || weights.reduce((a, b) => a + b, 0) <= 0)
     throw new Error('Choose participants and use valid positive weights.');
+  if (tieBreakers && tieBreakers.length !== weights.length) throw new Error('Allocation tie-breakers must match the participants.');
   const sum = weights.reduce((a, b) => a + b, 0);
   if (!Number.isFinite(sum))
     throw new Error('The combined split weights are too large.');
   const raw = weights.map(w => w / sum * total);
   const result = raw.map(Math.floor);
-  const order = raw.map((v, i) => ({ i, r: v - result[i] })).sort((a, b) => b.r - a.r || a.i - b.i);
+  const order = raw.map((v, i) => ({ i, r: v - result[i], key: tieBreakers?.[i] })).sort((a, b) => b.r - a.r || (a.key !== undefined && b.key !== undefined ? (a.key === b.key ? 0 : a.key < b.key ? -1 : 1) : a.i - b.i) || a.i - b.i);
   for (let left = total - result.reduce((a, b) => a + b, 0), i = 0; left > 0; left--, i++)
     result[order[i % order.length].i]++;
   return result;
 }
-export function splitAmounts(total: number, mode: string, values: string[], extra = 0): number[] {
+export function splitAmounts(total: number, mode: string, values: string[], extra = 0, tieBreakers?: string[]): number[] {
   if (mode === 'EQUAL')
-    return allocate(total, values.map(() => 1));
+    return allocate(total, values.map(() => 1), tieBreakers);
   if (mode === 'EXACT') {
     const amounts = values.map(cents);
     if (amounts.reduce((a, b) => a + b, 0) !== total)
@@ -88,14 +89,14 @@ export function splitAmounts(total: number, mode: string, values: string[], extr
     const subtotal = items.reduce((a, b) => a + b, 0);
     if (subtotal + extra !== total)
       throw new Error('Items plus tax, tip and discount must equal the bill total.');
-    return allocate(total, items);
+    return allocate(total, items, tieBreakers);
   }
   const weights = values.map(v => Number(v));
   if (values.some(v => !v.trim()) || weights.some(w => !Number.isFinite(w) || w < 0))
     throw new Error('Enter a valid value for each participant.');
   if (mode === 'PERCENT' && Math.abs(weights.reduce((a, b) => a + b, 0) - 100) > 0.000001)
     throw new Error('Percentages must add up to 100.');
-  return allocate(total, weights);
+  return allocate(total, weights, tieBreakers);
 }
 export function balances(group: Group): Record<string, number> {
   const b: Record<string, number> = Object.fromEntries(group.members.map(m => [m.id, 0]));
@@ -146,7 +147,7 @@ export function groupSplitDefaults(group: Group): SplitDefault {
   const fallback: SplitDefault = { mode: 'EQUAL', participants: group.members.map(m => m.id), values: {} };
   const defaults = group.defaultSplit;
   if (!defaults || !['EQUAL', 'PERCENT', 'SHARES'].includes(defaults.mode) || !defaults.participants.length || new Set(defaults.participants).size !== defaults.participants.length || defaults.participants.some(id => !group.members.some(m => m.id === id))) return fallback;
-  try { splitAmounts(10000, defaults.mode, defaults.participants.map(id => defaults.values[id] || (defaults.mode === 'SHARES' ? '1' : '0'))); return defaults; } catch { return fallback; }
+  try { splitAmounts(10000, defaults.mode, defaults.participants.map(id => defaults.values[id] || (defaults.mode === 'SHARES' ? '1' : '0')), 0, defaults.participants); return defaults; } catch { return fallback; }
 }
 
 export function restorableExpense(group: Group, event: Audit): Expense | null {

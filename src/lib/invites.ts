@@ -3,6 +3,7 @@ import type { Group } from './domain';
 
 export type CreatedInvite = { id: string; token: string; email: string; expiresAt: string };
 export type GroupInvite = { id: string; groupId: string; groupName: string; inviterName: string; expiresAt: string; accepted: boolean };
+export type EmailInvitePreview = { status: 'active' | 'expired' | 'revoked' | 'declined' | 'accepted' | 'invalid'; email?: string; groupName?: string; inviterName?: string; expiresAt?: string };
 export type GroupAcceptance = { group: Group; groupId: string };
 
 export function readInviteLink(hash = window.location.hash) {
