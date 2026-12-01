@@ -14,6 +14,7 @@ supabase/.env.admin
 .env.deploy.local
 supabase/.env.push.local
 supabase/.env.push-setup.sql
+supabase/.env.telegram.local
 
 # Personal Docs
 docs/

@@ -4,7 +4,7 @@ import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto';
 import { readFile } from 'node:fs/promises';
 import assert from 'node:assert/strict';
 const db = new PGlite({ extensions: { pgcrypto } });
-await db.exec(`create role anon; create role authenticated; create role service_role; create schema auth;
+await db.exec(`create role anon; create role authenticated; create role service_role bypassrls; create schema auth;
 create table auth.users(id uuid primary key, encrypted_password text, email text, email_confirmed_at timestamptz, is_anonymous boolean default true, email_change text, created_at timestamptz default now());
 create function auth.uid() returns uuid language sql stable as $$select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid$$;
 grant usage on schema auth to authenticated; grant execute on function auth.uid() to authenticated;
@@ -353,4 +353,56 @@ assert.equal((await db.query('select * from public.personal_expenses')).rows.len
 assert.equal((await db.query('select * from public.personal_budgets')).rows.length, 0);
 await assert.rejects(() => db.query("insert into public.personal_budgets values($1,'2026-11-01','Rent',1)", [ownerProfile.id]), /row-level security/);
 console.log('Passed: private income and recurring expenses, category validation, budget month validation, upserts, and budget isolation.');
+await db.exec('reset role');
+await db.exec(await readFile(new URL('../supabase/migrations/202611300001_personal_accounts.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../supabase/migrations/202612010002_fitness_expense_categories.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../supabase/migrations/202612010004_telegram_bot.sql', import.meta.url), 'utf8'));
+await db.exec(await readFile(new URL('../supabase/migrations/202612010005_personal_insight_categories.sql', import.meta.url), 'utf8'));
+await db.exec('grant select,insert,update,delete on public.notifications to service_role');
+
+await asUser(emailOwner);
+const link = await rpc('telegram_create_link_code');
+assert.match(link.code, /^[0-9a-f]{48}$/);
+assert.ok(new Date(link.expiresAt).getTime() > Date.now());
+const telegramUser = '987654321';
+await db.exec('reset role'); await db.exec('set role service_role');
+const linked = await rpc('telegram_consume_link_code', [link.code, telegramUser, telegramUser, 'faircrumb_test']);
+assert.equal(linked.profileName, 'Email Owner');
+assert.equal((await rpc('telegram_get_context', [telegramUser])).profileId, ownerProfile.id);
+await assert.rejects(() => rpc('telegram_consume_link_code', [link.code, telegramUser, telegramUser, 'faircrumb_test']), /invalid or expired/);
+await assert.rejects(() => rpc('telegram_create_link_code'), /permission denied/);
+await db.exec('reset role'); await asUser(emailOwner);
+assert.equal((await rpc('telegram_link_status')).linked, true);
+await assert.rejects(() => rpc('telegram_save_group_expense', [telegramUser, emailGroup.id, 1, {}]), /permission denied/);
+
+const currentGroup = (await db.query('select document,revision from public.ledger_groups where id=$1', [emailGroup.id])).rows[0];
+const sharedMember = currentGroup.document.members.find(member => member.id !== ownerProfile.id);
+const telegramBill = {
+  id: 'abababab-abab-4bab-8bab-abababababab', description: 'Telegram dinner', amount: 12501,
+  category: 'Health & medical', date: '2026-12-01', splitType: 'EQUAL', excluded: false,
+  splits: currentGroup.document.members.map(member => ({ memberId: member.id, paid: member.id === ownerProfile.id ? 12501 : 0, owed: member.id === ownerProfile.id ? 6251 : 6250 })),
+};
+await db.exec('reset role'); await db.exec('set role service_role');
+assert.equal(await rpc('telegram_save_group_expense', [telegramUser, emailGroup.id, currentGroup.revision, telegramBill]), currentGroup.revision + 1);
+await assert.rejects(() => rpc('telegram_save_group_expense', [telegramUser, emailGroup.id, currentGroup.revision, { ...telegramBill, id: 'cdcdcdcd-cdcd-4dcd-8dcd-cdcdcdcdcdcd' }]), /changed/);
+await db.exec('reset role');
+assert.equal((await db.query("select count(*)::int as count from public.notifications where recipient_id=$1 and expense_id=$2", [sharedMember.id, telegramBill.id])).rows[0].count, 1);
+
+await db.exec('reset role'); await asUser(emailOwner);
+const accountId = (await db.query("insert into public.personal_accounts(profile_id,name,kind,opening_balance) values($1,'Wallet','cash',0) returning id", [ownerProfile.id])).rows[0].id;
+await db.exec('reset role'); await db.exec('set role service_role');
+const personalTelegramExpense = await rpc('telegram_add_personal_expense', [telegramUser, 'Telegram SIP', 4500, 'SIP', '2026-12-01', accountId]);
+assert.ok(personalTelegramExpense);
+await db.exec('reset role');
+assert.equal((await db.query('select profile_id,account_id,kind,amount,category from public.personal_expenses where id=$1', [personalTelegramExpense])).rows[0].category, 'SIP');
+await assert.rejects(() => db.query("insert into public.personal_expenses(profile_id,description,amount,category,date,kind) values($1,'Bad income',100,'SIP','2026-12-01','income')", [ownerProfile.id]), /check constraint/);
+await asUser(emailOwner);
+await db.exec('reset role'); await db.exec('set role service_role');
+await db.query("insert into public.telegram_bot_sessions(telegram_user_id,chat_id,state) values($1,$1,'{}'::jsonb)", [telegramUser]);
+await db.exec('reset role'); await asUser(emailOwner);
+await rpc('telegram_disconnect', []);
+await db.exec('reset role'); await db.exec('set role service_role');
+assert.equal(await rpc('telegram_get_context', [telegramUser]), null);
+assert.equal((await db.query("select count(*)::int as count from public.telegram_bot_sessions where telegram_user_id=$1", [telegramUser])).rows[0].count, 0);
+console.log('Passed: Telegram one-time linking and expiry state, service-role-only bot access, group membership/revision-checked writes, shared notifications, private account-owned expense writes, and unlink cleanup.');
 await db.close();

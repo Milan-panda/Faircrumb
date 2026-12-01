@@ -10,7 +10,8 @@ export type PersonalAccount = { id: string; name: string; kind: 'bank' | 'cash' 
 export type PersonalTransfer = { id: string; from_account: string; to_account: string; amount: number; date: string; description: string; kind: 'transfer' };
 export type AccountRecord = PersonalAccount & { balance: number };
 export type CategoryBudget = { category: string; amount: number };
-export const incomeCategories = ['Salary', 'Freelance', 'Interest', 'Other income'];
+export const personalExpenseCategories = ['Food & drinks', 'Travel', 'Stay', 'Groceries', 'Rent', 'Utilities', 'Transport', 'Health & medical', 'Shopping', 'Entertainment', 'Education', 'Insurance', 'Personal care', 'Subscriptions', 'Home maintenance', 'Gym Fees', 'Sports', 'Gym Essentials', 'Investments', 'SIP', 'Other'];
+export const incomeCategories = ['Salary', 'Freelance', 'Business income', 'Interest', 'Dividends', 'Rental income', 'Pension', 'Cashback', 'Other income'];
 
 export function monthEnd(month: string) {
   const end = new Date(month + '-01T00:00:00Z');

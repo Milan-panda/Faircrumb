@@ -132,8 +132,8 @@ export function lensAmount(e: Expense, lens: string, me: string) {
     return 0;
   return lens === 'group' ? e.amount : e.splits.find(s => s.memberId === me)?.owed || 0;
 }
-export const categories = ['Food & drinks', 'Travel', 'Stay', 'Groceries', 'Rent', 'Utilities', 'Gym Fees', 'Sports', 'Gym Essentials', 'Other'];
-export const categoryIcons: Record<string, string> = { 'Food & drinks': '🍜', Travel: '🚕', Stay: '🏡', Groceries: '🥑', Rent: '🔑', Utilities: '💡', 'Gym Fees': '🏋️', Sports: '⚽', 'Gym Essentials': '🎽', Other: '🧾', Settlement: '↗' };
+export const categories = ['Food & drinks', 'Travel', 'Stay', 'Groceries', 'Rent', 'Utilities', 'Transport', 'Health & medical', 'Shopping', 'Entertainment', 'Education', 'Insurance', 'Personal care', 'Subscriptions', 'Home maintenance', 'Gym Fees', 'Sports', 'Gym Essentials', 'Investments', 'SIP', 'Other'];
+export const categoryIcons: Record<string, string> = { 'Food & drinks': '🍜', Travel: '🚕', Stay: '🏡', Groceries: '🥑', Rent: '🔑', Utilities: '💡', Transport: '🚌', 'Health & medical': '🩺', Shopping: '🛍️', Entertainment: '🎬', Education: '📚', Insurance: '🛡️', 'Personal care': '🧴', Subscriptions: '📱', 'Home maintenance': '🧰', 'Gym Fees': '🏋️', Sports: '⚽', 'Gym Essentials': '🎽', Investments: '📈', SIP: '📊', Salary: '💼', Freelance: '🧑‍💻', Interest: '🏦', Dividends: '💹', 'Business income': '🏪', 'Rental income': '🏠', Pension: '🧓', Cashback: '💸', 'Other income': '➕', Other: '🧾', Settlement: '↗' };
 export function exportCsv(groups: Group[]) {
   const rows = [['Group', 'Date', 'Description', 'Category', 'Type', 'Excluded from stats', 'Member', 'Paid (INR)', 'Consumed (INR)'], ...groups.flatMap(g => g.expenses.flatMap(e => e.splits.map(s => [g.name, e.date, e.description, e.category, e.splitType, String(e.excluded), g.members.find(m => m.id === s.memberId)?.name || s.memberId, (s.paid / 100).toFixed(2), (s.owed / 100).toFixed(2)])))];
   return csvRows(rows);

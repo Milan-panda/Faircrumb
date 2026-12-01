@@ -22,7 +22,17 @@ beforeEach(() => {
   vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(true);
   mocks.getSession.mockResolvedValue({ data: { session: { user: { id: 'auth-me' } } }, error: null });
   mocks.rpc.mockImplementation(async (name: string) => ({ data: ['my_profile', 'ensure_email_profile'].includes(name) ? me : 1, error: null }));
-  mocks.select.mockResolvedValue({ data: [], error: null });
+  mocks.select.mockImplementation(() => {
+    const result = Promise.resolve({ data: [], error: null }) as unknown as Promise<{ data: unknown[]; error: null }> & {
+      eq: () => typeof result;
+      maybeSingle: () => Promise<{ data: null; error: null }>;
+      single: () => Promise<{ data: null; error: null }>;
+    };
+    result.eq = () => result;
+    result.maybeSingle = async () => ({ data: null, error: null });
+    result.single = async () => ({ data: null, error: null });
+    return result;
+  });
   localStorage.setItem('splitfree-auth-auth-me', JSON.stringify(me));
   localStorage.setItem('splitfree-me-v1', JSON.stringify({ profile: me, groups: [group], pending: [] }));
 });
@@ -73,6 +83,17 @@ describe('offline and synchronization', () => {
   });
   it('keeps unsynced data and shows a revision conflict', async () => {
     mocks.rpc.mockImplementation(async (name: string) => name === 'my_profile' ? { data: me, error: null } : { data: null, error: { message: 'CONFLICT: newer group revision exists' } });
+    mocks.select.mockImplementation(() => {
+      const result = Promise.resolve({ data: [], error: null }) as unknown as Promise<{ data: unknown[]; error: null }> & {
+        eq: () => typeof result;
+        maybeSingle: () => Promise<{ data: { document: Group; revision: number }; error: null }>;
+        single: () => Promise<{ data: null; error: null }>;
+      };
+      result.eq = () => result;
+      result.maybeSingle = async () => ({ data: { document: { ...group, name: 'Remote edit' }, revision: 1 }, error: null });
+      result.single = async () => ({ data: null, error: null });
+      return result;
+    });
     await mount();
     await act(async () => ledger.commit({ ...ledger.groups[0], name: 'My offline changes' }));
     await act(async () => ledger.sync());

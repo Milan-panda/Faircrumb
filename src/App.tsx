@@ -1,10 +1,11 @@
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Bell, ArrowDownLeft, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Cloud, Download, FolderHeart, Home, Leaf, Link, LogOut, Menu, Plus, Search, Settings, ShieldCheck, Sparkles, Users, Wallet, WifiOff, X } from 'lucide-react';
+import { Bell, ArrowDownLeft, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRight, BarChart3, Check, ChevronDown, ChevronRight, CircleHelp, Clock3, Cloud, Download, FolderHeart, Home, Leaf, Link, LogOut, Menu, MoreHorizontal, Plus, Search, Settings, ShieldCheck, Sparkles, Users, Wallet, WifiOff, X } from 'lucide-react';
 import { registerSW } from './lib/pwa';
 import { usePwaInstall, type InstallController } from './lib/install';
 import { InstallButton, InstallPromotion } from './InstallApp';
 import PushNotificationsSettings from './PushNotificationsSettings';
 import PushPromptBanner from './PushPromptBanner';
+import TelegramLinkSettings from './TelegramLinkSettings';
 import { supabase } from './lib/supabase';
 import { securityStage, type AccountSecurity } from './lib/account-security';
 import { EmailConfirmationRequired } from './lib/password';
@@ -23,15 +24,20 @@ import { readInviteLink, clearInviteLink, inviteRpc, type EmailInvitePreview, ty
 import SettlementCard from './SettlementCard';
 import { balances, categories, categoryIcons, debts, exportCsv, lensAmount, money, localDate, restorableExpense, uid, type Expense, type Group, type Audit, type Member } from './lib/domain';
 import { mergeDemoPersonal, overlayPendingPersonal, queueMissingPersonal, readLocalPersonalBackup, validateBackup } from './lib/backup';
+import { dateIsInRange, getGroupInsightExpenses, getInsightBuckets, getInsightRange, getPersonalInsightEntries, personalInsightCsv, type InsightPeriod, type InsightRange, type PersonalInsightEntry } from './lib/insights';
+import { usePersonalHistory } from './lib/usePersonalHistory';
 type Page = 'personal' | 'overview' | 'groups' | 'friends' | 'activity' | 'analytics' | 'settings' | 'admin' | 'notifications';
-type Dialog = 'expense' | 'group' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | null;
+type Dialog = 'expense' | 'group' | 'settle' | 'detail' | 'help' | 'defaults' | 'invite' | 'add' | null;
+type QuickAddMode = 'expense' | 'income' | 'recurring' | 'transfer' | 'payment' | 'account';
+type AddMenuContext = 'all' | 'groups' | 'personal';
 type InvitePreviewState = Omit<EmailInvitePreview, 'status'> & { token: string; status: EmailInvitePreview['status'] | 'loading' | 'unavailable' };
 const groupSymbols: Record<string, string> = { trip: '🏖️', home: '🪴', food: '☕', couple: '💛', other: '✨' };
 const navItems: {
   id: Page;
   label: string;
   icon: typeof Home;
-}[] = [{ id: 'overview', label: 'Overview', icon: Home }, { id: 'personal', label: 'Personal', icon: Wallet }, { id: 'groups', label: 'Your groups', icon: FolderHeart }, { id: 'friends', label: 'Friends', icon: Users }, { id: 'activity', label: 'Activity', icon: Clock3 }, { id: 'analytics', label: 'Insights', icon: BarChart3 }];
+}[] = [{ id: 'overview', label: 'Home', icon: Home }, { id: 'groups', label: 'Groups', icon: FolderHeart }, { id: 'personal', label: 'Personal', icon: Wallet }, { id: 'analytics', label: 'Insights', icon: BarChart3 }];
+const secondaryNavItems = [{ id: 'friends' as Page, label: 'Balances', icon: Users }, { id: 'activity' as Page, label: 'Activity', icon: Clock3 }];
 function download(name: string, text: string, type = 'text/csv') { const url = URL.createObjectURL(new Blob([text], { type })); const a = document.createElement('a'); a.href = url; a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
 function compareGroupCopies(local: Group, remote: Group) {
   const localExpenses = new Map(local.expenses.map(expense => [expense.id, expense]));
@@ -54,8 +60,9 @@ export default function App() {
   const [page, setPage] = useState<Page>(() => new URLSearchParams(window.location.search).get('notifications') === '1' ? 'notifications' : new URLSearchParams(window.location.search).get('account') === 'setup' ? 'settings' : 'overview');
   const [active, setActive] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
+  const [addMenuContext, setAddMenuContext] = useState<AddMenuContext>('all');
   const [editing, setEditing] = useState<Expense | undefined>();
-  const [personalQuickAdd, setPersonalQuickAdd] = useState<{ mode: 'expense' | 'income'; id: number } | undefined>();
+  const [personalQuickAdd, setPersonalQuickAdd] = useState<{ mode: QuickAddMode; id: number } | undefined>();
   const [detail, setDetail] = useState<{
     group: Group;
     expense: Expense;
@@ -65,7 +72,10 @@ export default function App() {
   const [toast, setToast] = useState('');
   const [mobile, setMobile] = useState(false);
   const [lens, setLens] = useState('consumption');
-  const [period, setPeriod] = useState('all');
+  const [insightView, setInsightView] = useState<'groups' | 'personal'>('groups');
+  const [period, setPeriod] = useState<InsightPeriod>('all');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
   const install = usePwaInstall();
   const [incoming, setIncoming] = useState(readInviteLink);
   const [invitePreview, setInvitePreview] = useState<InvitePreviewState | null>(null);
@@ -129,12 +139,27 @@ export default function App() {
   }, [toast]);
   const group = groups.find(g => g.id === active);
   const me = profile?.id || '';
+  const personalHistory = usePersonalHistory(me, demo, online, page === 'analytics' && insightView === 'personal');
+  const insightRange = getInsightRange(period, customStart, customEnd);
+  const personalInsightEntries = getPersonalInsightEntries(personalHistory.expenses, me, insightRange);
   function notify(text: string) { setToast(text); }
   function navigate(p: Page) { setPage(p); setActive(null); setSearch(''); setMobile(false); }
   function openExpense() { setEditing(undefined); setDialog(groups.length ? 'expense' : 'group'); }
-  function openPersonalQuickAdd(mode: 'expense' | 'income' = 'expense') {
+  function openPersonalQuickAdd(mode: QuickAddMode = 'expense') {
     setPersonalQuickAdd({ mode, id: Date.now() });
     setPage('personal'); setActive(null); setMobile(false);
+  }
+  function openAddMenu(context: AddMenuContext) {
+    setAddMenuContext(context);
+    setDialog('add');
+  }
+  function runAddAction(action: 'group-expense' | 'settle' | 'new-group' | 'invite' | QuickAddMode) {
+    setDialog(null);
+    if (action === 'group-expense') { openExpense(); return; }
+    if (action === 'settle') { setDialog('settle'); return; }
+    if (action === 'new-group') { setDialog('group'); return; }
+    if (action === 'invite') { setDialog('invite'); return; }
+    openPersonalQuickAdd(action);
   }
   function audit(g: Group, action: string, description: string, details: Partial<Audit> = {}) { return { ...g, audit: [{ id: uid(), at: new Date().toISOString(), actor: profile!.name, action, description, ...details }, ...g.audit] }; }
   function saveExpense(g: Group, e: Expense) {
@@ -291,6 +316,15 @@ export default function App() {
         <Icon size={19} />{label}{id === 'groups' && <span className="nav-count">{groups.length}</span>}</button>)}{admin.allowed && <button type="button" className={`nav-item ${page === 'admin' ? 'active' : ''}`} onClick={() => navigate('admin')}>
           <ShieldCheck size={19} />Admin</button>}</nav>
       <div className="sidebar-line" />
+      <div className="workspace-label">MORE</div>
+      <nav aria-label="More navigation">
+        <button type="button" className={`nav-item ${page === 'notifications' ? 'active' : ''}`} onClick={() => navigate('notifications')}>
+          <Bell size={19} />Notifications{unread > 0 && <span className="nav-count">{unread > 99 ? '99+' : unread}</span>}
+        </button>
+        {secondaryNavItems.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={`nav-item ${page === id ? 'active' : ''}`} onClick={() => navigate(id)}><Icon size={19} />{label}</button>)}
+        <button type="button" className="nav-item" onClick={() => { setDialog('help'); setMobile(false); }}><CircleHelp size={19} />Help & shortcuts</button>
+      </nav>
+      <div className="sidebar-line" />
       <div className="row spread workspace-label">
         <span>YOUR GROUPS</span>
         <button type="button" className="icon-button" aria-label="Create a group" onClick={() => setDialog('group')}>
@@ -322,7 +356,7 @@ export default function App() {
           </button>
           <span className="breadcrumb">
             <span className="breadcrumb-root">Your space</span> <ChevronRight size={14} />
-            <strong>{group ? group.name : navItems.find(i => i.id === page)?.label || (page === 'notifications' ? 'Notifications' : page === 'admin' ? 'Admin' : 'Settings')}</strong>
+            <strong>{group ? group.name : navItems.find(i => i.id === page)?.label || secondaryNavItems.find(i => i.id === page)?.label || (page === 'notifications' ? 'Notifications' : page === 'admin' ? 'Admin' : 'Settings')}</strong>
           </span>
         </div>
         <div className="row topbar-actions">
@@ -386,6 +420,7 @@ export default function App() {
           {page === 'overview' && <PushPromptBanner profileId={profile.id} demo={demo} online={online} openSettings={() => navigate('settings')} notify={notify} />}
           {page === 'personal' ? <Suspense fallback={<p role="status">Opening personal spending…</p>}><PersonalSpending key={profile.id} groups={groups} profileId={profile.id} demo={demo} online={online} quickAdd={personalQuickAdd} onQuickAddConsumed={() => setPersonalQuickAdd(undefined)}
             exportMonth={(month, csv) => download(`personal-spending-${month}.csv`, csv)}
+            openAddMenu={() => openAddMenu('personal')}
             openGroupExpense={(target, expense) => { setDetail({ group: target, expense }); setConfirmDelete(false); setDialog('detail'); }} /></Suspense>
           : page === 'notifications' ? <NotificationsPage controller={notifications} respond={respondToInvite} online={online} demo={demo} open={async n => {
             if (pending.includes(n.group_id)) throw new Error('Sync your pending group changes before opening this update.');
@@ -401,23 +436,40 @@ export default function App() {
             <p className="helper">{admin.checking ? 'Checking your verified email with the server…' : admin.error || 'The server has not authorized this account.'}</p>
             <button type="button" className="button" onClick={() => void admin.check()}>Check access</button>
           </div>) : page === 'settings' ? <SettingsPage security={ledger.security} refreshAccount={ledger.refreshAccount} profile={profile} demo={demo} online={online} pending={pending.length} update={ledger.updateProfile} signOut={ledger.signOut} notify={notify} exportData={exportBackup} restoreBackup={restoreBackup} reload={ledger.reloadCloud} install={install} /> : page === 'analytics' ? <>
-            <PageHeading eyebrow="A LITTLE CLARITY GOES A LONG WAY" title="Your money, in perspective." subtitle="What you paid and what you actually spent. Finally, separate." actions={<>
+            <PageHeading eyebrow="A LITTLE CLARITY GOES A LONG WAY" title="Your money, in perspective." subtitle={insightView === 'groups' ? 'What you paid and what you actually spent. Finally, separate.' : 'See where your money went, what came in, and how your cash flow changed.'} actions={<>
               <button type="button" className="button" onClick={() => window.print()}>
                 <Download size={16} /> Save PDF</button>
-              <button type="button" className="button" onClick={exportData}>
+              <button type="button" className="button" onClick={() => insightView === 'groups' ? exportData() : download('faircrumb-personal-insights.csv', personalInsightCsv(personalInsightEntries))}>
                 <ArrowDownToLine size={16} />Export CSV</button>
             </>} />
-            <div className="insight-filters">
-              <select aria-label="Insights group" value={active || ''} onChange={e => setActive(e.target.value || null)}>
-                <option value="">All groups</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
-              <select aria-label="Insights time period" value={period} onChange={e => setPeriod(e.target.value)}>
-                <option value="all">All time</option>
-                <option value="month">This month</option>
-                <option value="week">Last 7 days</option>
-              </select>
+            <div className="tabs insight-view-tabs" role="group" aria-label="Insights type">
+              <button type="button" className={insightView === 'groups' ? 'selected' : ''} aria-pressed={insightView === 'groups'} onClick={() => setInsightView('groups')}>Groups</button>
+              <button type="button" className={insightView === 'personal' ? 'selected' : ''} aria-pressed={insightView === 'personal'} onClick={() => setInsightView('personal')}>Personal</button>
             </div>
-            <div className="tabs lens-tabs">{[['consumption', 'My actual share'], ['cash', 'Out of pocket'], ['group', 'Group spending']].map(([id, label]) => <button type="button" key={id} className={lens === id ? 'selected' : ''} onClick={() => setLens(id)}>{label}</button>)}</div>
-            <Analytics groups={selectedGroups} me={me} lens={lens} period={period} />
+            <div className="insight-filters">
+              {insightView === 'groups' && <select aria-label="Insights group" value={active || ''} onChange={e => setActive(e.target.value || null)}>
+                <option value="">All groups</option>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>}
+              <select aria-label="Insights time period" value={period} onChange={e => setPeriod(e.target.value as InsightPeriod)}>
+                <option value="all">All time</option>
+                <option value="week">Last 7 days</option>
+                <option value="month">This month</option>
+                <option value="quarter">This quarter</option>
+                <option value="year">This year</option>
+                <option value="custom">Custom range</option>
+              </select>
+              {period === 'custom' && <div className="insight-custom-range">
+                <label><span>From</span><input type="date" aria-label="Insights start date" value={customStart} max={customEnd || localDate()} onChange={event => setCustomStart(event.target.value)} /></label>
+                <label><span>To</span><input type="date" aria-label="Insights end date" value={customEnd} min={customStart || undefined} max={localDate()} onChange={event => setCustomEnd(event.target.value)} /></label>
+              </div>}
+            </div>
+            {!insightRange.valid && <p className="confirmation-notice" role="status">Choose a valid start and end date to view this range.</p>}
+            {insightView === 'groups' ? <>
+              <div className="tabs lens-tabs">{[['consumption', 'My actual share'], ['cash', 'Out of pocket'], ['group', 'Group spending']].map(([id, label]) => <button type="button" key={id} className={lens === id ? 'selected' : ''} aria-pressed={lens === id} onClick={() => setLens(id)}>{label}</button>)}</div>
+              <Analytics groups={selectedGroups} me={me} lens={lens} range={insightRange} />
+            </> : <>
+              {personalHistory.error && <p className="form-error" role="alert">Could not load all Personal transactions. Showing saved device data where available. {personalHistory.error} <button type="button" className="text-button" onClick={personalHistory.retry}>Retry</button></p>}
+              <PersonalAnalytics entries={personalInsightEntries} range={insightRange} loading={personalHistory.loading} />
+            </>}
           </> : page === 'friends' ? <>
             <PageHeading eyebrow="MONEY COMES AND GOES. PEOPLE STAY." title="Your people." subtitle="A clear view of who owes what, one group at a time." />
             <section className="panel">
@@ -460,24 +512,14 @@ export default function App() {
               <button type="button" className="back-button" onClick={() => setActive(null)}>
                 <ArrowLeft size={15} /> All groups</button>
               <PageHeading eyebrow={`${group.members.length} PEOPLE · ${group.currency} · ${group.category.toUpperCase()}`} title={group.name} subtitle="The memories are shared. The maths is handled." actions={<>
-                <button type="button" className="button" onClick={() => setDialog('invite')}>
-                  <Link size={16} />Invite</button>
                 <button type="button" className="button primary" onClick={openExpense}>
                   <Plus size={18} />Add expense</button>
               </>} />
               <div className="group-members">{group.members.map(m => <span className="member-chip" key={m.id}>
-                <Avatar member={m} small />{m.id === me ? 'You' : m.name.split(' ')[0]}{m.ghost && <span className="ghost-label">unclaimed</span>}</span>)}<button type="button" className="text-button" onClick={() => setDialog('settle')}>Simplify & settle <ArrowUpRight size={15} />
-                </button>
+                <Avatar member={m} small />{m.id === me ? 'You' : m.name.split(' ')[0]}{m.ghost && <span className="ghost-label">unclaimed</span>}</span>)}
               </div>
-            </> : <PageHeading eyebrow={`${greet.toUpperCase()}, ${profile.name.split(' ')[0].toUpperCase()} ☀`} title={page === 'groups' ? 'Good company. Shared tabs.' : 'Less figuring. More living.'} subtitle={page === 'groups' ? 'Trips, homes, and everything you do together.' : 'All your shared expenses, with a little breathing room.'} actions={<>
-              <button type="button" className="button" onClick={() => setDialog('group')}>
-                <Plus size={17} />New group</button>
-              <button type="button" className="button primary" onClick={openExpense}>
-                <Plus size={18} />Add expense</button>
-              {page === 'overview' && <button type="button" className="button" onClick={() => openPersonalQuickAdd()}>
-                <Plus size={17} />Personal expense</button>}
-            </>} />}
-            <div className="balance-grid">
+            </> : <PageHeading eyebrow={`${greet.toUpperCase()}, ${profile.name.split(' ')[0].toUpperCase()} ☀`} title={page === 'groups' ? 'Your groups' : 'Less figuring. More living.'} subtitle={page === 'groups' ? 'Trips, homes, and everything you do together.' : 'Your group balances and recent shared expenses.'} actions={<button type="button" className="button primary" onClick={() => openAddMenu(page === 'groups' ? 'groups' : 'all')}><Plus size={18} />Add</button>} />}
+            {(page === 'overview' || !!group) && <div className="balance-grid">
               <div className="balance-card net">
                 <div className="row spread">
                   <span>{group ? 'Your group balance' : 'Your total balance'}</span>
@@ -514,8 +556,8 @@ export default function App() {
                 <button type="button" className="balance-foot text-button" onClick={() => { setDialog('settle'); }}>Let’s square things up <ArrowRight size={14} />
                 </button>
               </div>
-            </div>
-            {!group && <section className="groups-section">
+            </div>}
+            {!group && page === 'groups' && <section className="groups-section">
               <div className="section-heading">
                 <div className="row">
                   <h2>Your groups</h2>
@@ -539,24 +581,21 @@ export default function App() {
                 </div>
               </button>)}</div> : <Empty title="Make room for your people" detail="Start with your next trip, your apartment, or just dinner." action={<button type="button" className="button primary" onClick={() => setDialog('group')}>
                 <Plus size={16} /> Create your first group</button>} />}</section>}
-            {group && <div className="group-toolbar">
-              <button type="button" className="button" onClick={() => setDialog('invite')}>
-                <Link size={16} />Invite to group</button>
-              <button type="button" className="button" onClick={() => setDialog('defaults')}>
-                <Settings size={16} />Split defaults</button>
-              <button type="button" className="button" onClick={() => setDialog('settle')}>
-                <ArrowRight size={16} /> Settle up</button>
-              <button type="button" className="button" onClick={() => setPage('analytics')}>
-                <BarChart3 size={16} /> Group insights</button>
-              <button type="button" className="button" onClick={exportData}>
-                <Download size={16} /> CSV</button>
-              <button type="button" className="button" onClick={() => window.print()}>
-                <Download size={16} /> PDF / Print</button>
-            </div>}
-            <div className="content-columns">
+            {group && <details className="group-tools">
+              <summary className="button"><MoreHorizontal size={16} />Group tools</summary>
+              <div className="group-toolbar">
+                <button type="button" className="button" onClick={() => setDialog('invite')}><Link size={16} />Invite people</button>
+                <button type="button" className="button" onClick={() => setDialog('defaults')}><Settings size={16} />Split defaults</button>
+                <button type="button" className="button" onClick={() => setDialog('settle')}><ArrowRight size={16} />Settle up</button>
+                <button type="button" className="button" onClick={() => setPage('analytics')}><BarChart3 size={16} />Group insights</button>
+                <button type="button" className="button" onClick={exportData}><Download size={16} />Export CSV</button>
+                <button type="button" className="button" onClick={() => window.print()}><Download size={16} />Save PDF</button>
+              </div>
+            </details>}
+            <div className={`content-columns ${page === 'overview' && !group ? 'with-insights' : ''}`}>
               <section className="panel expense-panel">
                 <div className="panel-heading">
-                  <h2>{group ? 'Group expenses' : 'Recent expenses'}</h2>
+                  <h2>{group ? 'Group expenses' : page === 'overview' ? 'Recent group expenses' : 'All group expenses'}</h2>
                   <span className="subtle-label">{allExpenses.length} total</span>
                 </div>
                 <div className="expense-controls">
@@ -594,7 +633,7 @@ export default function App() {
                   }) : <Empty title={search || filter !== 'all' ? 'No matching expenses' : 'The first one’s on the board'} detail={search || filter !== 'all' ? 'Try another search or category.' : 'Add a shared expense. We’ll handle who owes what.'} action={!search && filter === 'all' ? <button type="button" className="button" onClick={openExpense}>Add an expense <Plus size={15} />
                   </button> : undefined} />}</div>{filtered.length > 6 && page === 'overview' && !group && <button type="button" className="panel-bottom-link" onClick={() => setPage('groups')}>View all expenses <ArrowRight size={14} />
                   </button>}</section>
-              <aside className="insights-rail">
+              {page === 'overview' && !group && <aside className="insights-rail">
                 <section className="panel quick-insight">
                   <div className="panel-heading">
                     <h2>A little insight</h2>
@@ -611,7 +650,7 @@ export default function App() {
                   <button type="button" className="panel-bottom-link" onClick={() => setPage('analytics')}>Explore your insights <ArrowUpRight size={15} />
                   </button>
                 </section>
-              </aside>
+              </aside>}
             </div>
           </>}
         </div>
@@ -622,13 +661,33 @@ export default function App() {
         </footer>
       </main>
     </div>
-    <nav className="bottom-nav" aria-label="Mobile navigation">{navItems.filter(i => i.id !== 'activity').map(({ id, label, icon: Icon }) => <button type="button" key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)}>
+    <nav className="bottom-nav" aria-label="Mobile navigation">{navItems.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)}>
       <Icon size={20} />
-      <span>{label === 'Your groups' ? 'Groups' : label}</span>
-    </button>)}{page !== 'personal' && <button type="button" className="mobile-add" aria-label="Add expense" onClick={page === 'overview' ? () => openPersonalQuickAdd() : openExpense}>
+      <span>{label}</span>
+    </button>)}<button type="button" className="mobile-add" aria-label="Add" onClick={() => openAddMenu(page === 'personal' ? 'personal' : page === 'groups' ? 'groups' : 'all')}>
         <Plus size={23} />
-      </button>}
+      </button>
     </nav>
+    {dialog === 'add' && <Modal title={addMenuContext === 'groups' ? 'Add to Groups' : addMenuContext === 'personal' ? 'Add to Personal' : 'Add to faircrumb'} close={() => setDialog(null)}>
+      <div className="add-action-groups">
+        {(addMenuContext === 'all' || addMenuContext === 'groups') && <section><h3>Groups</h3><div className="add-action-list">
+          <button type="button" className="button primary" onClick={() => runAddAction('group-expense')}><Plus size={16} />Group expense</button>
+          {groups.length > 0 && <button type="button" className="button" onClick={() => runAddAction('settle')}><ArrowRight size={16} />Settle up</button>}
+          {group && <button type="button" className="button" onClick={() => runAddAction('invite')}><Link size={16} />Invite people</button>}
+          <button type="button" className="button" onClick={() => runAddAction('new-group')}><FolderHeart size={16} />Create group</button>
+        </div></section>}
+        {(addMenuContext === 'all' || addMenuContext === 'personal') && <section><h3>Personal</h3><div className="add-action-list">
+          <button type="button" className="button primary" onClick={() => runAddAction('expense')}><Plus size={16} />Expense</button>
+          <button type="button" className="button" onClick={() => runAddAction('income')}><ArrowDownLeft size={16} />Income</button>
+          <button type="button" className="button" onClick={() => runAddAction('recurring')}><Clock3 size={16} />Recurring expense</button>
+          <button type="button" className="button" onClick={() => runAddAction('transfer')}><ArrowRight size={16} />Transfer</button>
+          <button type="button" className="button" onClick={() => runAddAction('payment')}><Wallet size={16} />Pay credit card</button>
+          <button type="button" className="button" onClick={() => runAddAction('account')}><Plus size={16} />Add account</button>
+        </div></section>}
+      </div>
+      {addMenuContext === 'groups' && <button type="button" className="text-button add-context-switch" onClick={() => openAddMenu('personal')}>Looking for personal options? Switch to Personal <ArrowRight size={14} /></button>}
+      {addMenuContext === 'personal' && <button type="button" className="text-button add-context-switch" onClick={() => openAddMenu('groups')}>Need to split something? Switch to Groups <ArrowRight size={14} /></button>}
+    </Modal>}
     {dialog === 'expense' && <Modal title={editing ? 'Edit expense' : 'Add a shared expense'} close={() => setDialog(null)}>
       <ExpenseForm key={editing?.id || active || 'new'} groups={groups} initialGroup={(editing && detail?.group.id) || active || groups[0]?.id || ''} me={me} existing={editing} onSave={saveExpense} upload={!demo && online ? ledger.uploadReceipt : undefined} />
     </Modal>}
@@ -777,6 +836,7 @@ function Onboarding({ onStart, demo, error, install, invitation = false, inviteP
         <ThemeToggle />
       </div>
       <div className="onboarding-card">{invitation && (!invitePreview || invitePreview.status === 'loading' || invitePreview.status === 'unavailable' || invitePreview.status === 'invalid') && <p className="confirmation-notice">{invitePreview?.status === 'loading' ? 'Checking this group invitation…' : invitePreview?.status === 'invalid' ? 'This invitation link could not be found. You can still create an account.' : invitePreview?.status === 'unavailable' ? 'Connect to check this invitation. You can still create an account.' : 'Sign in or create an account using the email this group invitation was sent to.'}</p>}
+        {invitation && invitePreview?.status === 'unavailable' && <p className="confirmation-notice" role="status">Sign in or create an account using the email this group invitation was sent to. Connect to verify the invitation.</p>}
         {invitePreview?.status === 'active' && <p className="confirmation-notice" role="status">You’re invited to {invitePreview.groupName || 'a group'}{invitePreview.inviterName ? ` by ${invitePreview.inviterName}` : ''}. Continue with {invitePreview.email}; this email is locked to the invitation.</p>}
         {invitePreview?.status === 'expired' && <p className="form-error" role="status">This invitation link has expired. The invited email is filled in, but you can change it. You can still create an account; this link will not add you to the group.</p>}
         {invitePreview?.status === 'revoked' && <p className="form-error" role="status">This invitation link was revoked. The invited email is filled in, but you can change it. You can still create an account; this link will not add you to the group.</p>}
@@ -860,79 +920,113 @@ function MiniCategories({ groups, me }: {
     </div>)}</div>
   </>;
 }
-function Analytics({ groups, me, lens, period }: {
-  groups: Group[];
-  me: string;
-  lens: string;
-  period: string;
+function DonutPanel({ title, total, items, emptyMessage }: {
+  title: string; total: number; items: { name: string; amount: number }[]; emptyMessage: string;
 }) {
-  const now = new Date(); const expenses = groups.flatMap(g => g.expenses).filter(e => period === 'all' || (period === 'month' ? e.date.startsWith(localDate(now).slice(0, 7)) : new Date(e.date + 'T12:00:00').getTime() >= now.getTime() - 7 * 86400000)); const total = expenses.reduce((s, e) => s + lensAmount(e, lens, me), 0); const cats = [...categories, 'Settlement'].map(c => ({ name: c, amount: expenses.filter(e => e.category === c).reduce((s, e) => s + lensAmount(e, lens, me), 0) })).filter(c => c.amount > 0).sort((a, b) => b.amount - a.amount); let angle = 0; const gradient = cats.map((c, i) => { const start = angle; angle += c.amount / total * 360; return `var(--chart-${i % 7}) ${start}deg ${angle}deg`; }).join(','); const days = Array.from({ length: 7 }, (_, i) => { const d = new Date(); d.setDate(d.getDate() - 6 + i); const date = localDate(d); return { date, label: d.toLocaleDateString('en-IN', { weekday: 'short' }), amount: expenses.filter(e => e.date === date).reduce((s, e) => s + lensAmount(e, lens, me), 0) }; }); const maxDay = Math.max(1, ...days.map(d => d.amount)); const members = Array.from(new Map(groups.flatMap(g => g.members).map(m => [m.id, m])).values()).map(m => ({ m, paid: expenses.reduce((a, e) => a + (e.splits.find(s => s.memberId === m.id)?.paid || 0), 0), owed: expenses.filter(e => !e.excluded && e.splitType !== 'SETTLEMENT').reduce((a, e) => a + (e.splits.find(s => s.memberId === m.id)?.owed || 0), 0) })); const maxMember = Math.max(1, ...members.flatMap(m => [m.paid, m.owed])); const months = Array.from({ length: 6 }, (_, i) => { const date = new Date(now.getFullYear(), now.getMonth() - 5 + i, 1); const key = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`; return { label: date.toLocaleDateString('en-IN', { month: 'short' }), amount: expenses.filter(e => e.date.startsWith(key)).reduce((a, e) => a + lensAmount(e, lens, me), 0) }; }); const maxMonth = Math.max(1, ...months.map(m => m.amount)); return <>
+  let angle = 0;
+  const gradient = items.map((item, index) => {
+    const start = angle;
+    angle += item.amount / Math.max(total, 1) * 360;
+    return `var(--chart-${index % 7}) ${start}deg ${angle}deg`;
+  }).join(',');
+  return <section className="panel">
+    <div className="panel-heading"><h2>{title}</h2><span className="subtle-label">BY CATEGORY</span></div>
+    <div className="donut-layout">
+      <div className="donut" style={{ background: items.length ? `conic-gradient(${gradient})` : 'var(--line)' }} role="img" aria-label={`${title}: ${items.map(item => `${item.name} ${money(item.amount)}`).join(', ') || 'No transactions yet'}`}>
+        <div><small>{title.toUpperCase()}</small><strong>{money(total)}</strong></div>
+      </div>
+      <div className="donut-legend">{items.length ? items.map((item, index) => <div className="row spread" key={item.name}>
+        <span className="row"><i style={{ background: `var(--chart-${index % 7})` }} />{item.name}</span><strong>{money(item.amount)}</strong>
+      </div>) : <p className="helper">{emptyMessage}</p>}</div>
+    </div>
+  </section>;
+}
+
+function Analytics({ groups, me, lens, range }: { groups: Group[]; me: string; lens: string; range: InsightRange }) {
+  const expenses = getGroupInsightExpenses(groups, range).map(item => item.expense);
+  const total = expenses.reduce((sum, expense) => sum + lensAmount(expense, lens, me), 0);
+  const categoriesByAmount = [...categories, 'Settlement'].map(name => ({ name, amount: expenses.filter(expense => expense.category === name).reduce((sum, expense) => sum + lensAmount(expense, lens, me), 0) })).filter(item => item.amount > 0).sort((a, b) => b.amount - a.amount);
+  const dates = expenses.map(expense => expense.date).sort();
+  const chartStart = range.start || dates[0] || range.end;
+  const { buckets } = getInsightBuckets(chartStart, range.end);
+  const series = buckets.map(bucket => ({ ...bucket, amount: expenses.filter(expense => expense.date >= bucket.start && expense.date <= bucket.end).reduce((sum, expense) => sum + lensAmount(expense, lens, me), 0) }));
+  const maximum = Math.max(1, ...series.map(item => item.amount));
+  const members = Array.from(new Map(groups.flatMap(group => group.members).map(member => [member.id, member])).values()).map(member => ({
+    member,
+    paid: expenses.reduce((sum, expense) => sum + (expense.splits.find(split => split.memberId === member.id)?.paid || 0), 0),
+    owed: expenses.filter(expense => !expense.excluded && expense.splitType !== 'SETTLEMENT').reduce((sum, expense) => sum + (expense.splits.find(split => split.memberId === member.id)?.owed || 0), 0),
+  }));
+  const maxMember = Math.max(1, ...members.flatMap(item => [item.paid, item.owed]));
+  const groupTotals = (range.valid ? groups : []).map(group => ({ name: group.name, amount: group.expenses.filter(expense => dateIsInRange(expense.date, range)).reduce((sum, expense) => sum + lensAmount(expense, lens, me), 0) })).filter(item => item.amount > 0).sort((a, b) => b.amount - a.amount);
+  const maxGroup = Math.max(1, ...groupTotals.map(item => item.amount));
+  return <>
     <div className="analytics-summary">
-      <span>{lens === 'cash' ? 'Your out-of-pocket payments' : lens === 'group' ? 'Total shared spending' : 'Your true consumption'}</span>
+      <span>{lens === 'cash' ? 'Your out-of-pocket payments' : lens === 'group' ? 'Total shared spending' : 'Your true consumption'} · {range.label}</span>
       <strong>{money(total)}</strong>
       <p>{lens === 'cash' ? 'Includes settlements: money that left your pocket.' : 'Settlements and excluded transfers are left out.'}</p>
     </div>
     <div className="analytics-grid">
+      <DonutPanel title="Where it went" total={total} items={categoriesByAmount} emptyMessage="There are no shared expenses in this range." />
       <section className="panel">
-        <div className="panel-heading">
-          <h2>Where it went</h2>
-          <span className="subtle-label">BY CATEGORY</span>
-        </div>
-        <div className="donut-layout">
-          <div className="donut" style={{ background: total ? `conic-gradient(${gradient})` : 'var(--line)' }} role="img" aria-label={`Category breakdown. ${cats.map(c => `${c.name} ${money(c.amount)}`).join(', ')}`}>
-            <div>
-              <small>TOTAL SPEND</small>
-              <strong>{money(total)}</strong>
-            </div>
-          </div>
-          <div className="donut-legend">{cats.length ? cats.map((c, i) => <div className="row spread" key={c.name}>
-            <span className="row">
-              <i style={{ background: `var(--chart-${i % 7})` }} />{c.name}</span>
-            <strong>{money(c.amount)}</strong>
-          </div>) : <p className="helper">Your next shared expense starts the story.</p>}</div>
-        </div>
-      </section>
-      <section className="panel">
-        <div className="panel-heading">
-          <h2>The daily picture</h2>
-          <span className="subtle-label">LAST 7 DAYS</span>
-        </div>
-        <div className="bar-chart">{days.map(d => <div className="bar-column" key={d.date}>
-          <span>{money(d.amount)}</span>
-          <div className="bar-track">
-            <div style={{ height: `${d.amount / maxDay * 100}%` }} />
-          </div>
-          <small>{d.label}</small>
+        <div className="panel-heading"><h2>Activity over time</h2><span className="subtle-label">{range.label.toUpperCase()}</span></div>
+        <div className="bar-chart" data-scroll={series.length > 14 || undefined}>{series.map(item => <div className="bar-column" key={item.start} title={`${item.start} – ${item.end}: ${money(item.amount)}`}>
+          <span>{money(item.amount)}</span><div className="bar-track"><div style={{ height: `${item.amount / maximum * 100}%` }} /></div><small>{item.label}</small>
         </div>)}</div>
       </section>
       <section className="panel">
-        <div className="panel-heading">
-          <h2>Paid vs. consumed</h2>
-          <span className="row chart-key">
-            <i />Paid<i />Share</span>
-        </div>
-        <div className="member-chart">{members.map(({ m, paid, owed }) => <div key={m.id}>
-          <div className="row spread">
-            <strong>{m.id === me ? 'You' : m.name}</strong>
-            <small>{money(paid)} / {money(owed)}</small>
-          </div>
-          <div className="horizontal-bar" aria-label={`${m.name} paid ${money(paid)}, consumed ${money(owed)}`}>
-            <div style={{ width: `${paid / maxMember * 100}%` }} />
-            <div style={{ width: `${owed / maxMember * 100}%` }} />
-          </div>
+        <div className="panel-heading"><h2>Paid vs. consumed</h2><span className="row chart-key"><i />Paid<i />Share</span></div>
+        <div className="member-chart">{members.map(({ member, paid, owed }) => <div key={member.id}>
+          <div className="row spread"><strong>{member.id === me ? 'You' : member.name}</strong><small>{money(paid)} / {money(owed)}</small></div>
+          <div className="horizontal-bar" aria-label={`${member.name} paid ${money(paid)}, consumed ${money(owed)}`}><div style={{ width: `${paid / maxMember * 100}%` }} /><div style={{ width: `${owed / maxMember * 100}%` }} /></div>
         </div>)}</div>
       </section>
       <section className="panel">
-        <div className="panel-heading">
-          <h2>A longer view</h2>
-          <span className="subtle-label">6 MONTHS</span>
-        </div>
-        <div className="trend-chart">
-          <svg viewBox="0 0 500 150" role="img" aria-label={months.map(m => `${m.label}: ${money(m.amount)}`).join(', ')}>
-            <path d={`M ${months.map((m, i) => `${10 + i * 96} ${135 - m.amount / maxMonth * 115}`).join(' L ')}`} fill="none" stroke="var(--green)" strokeWidth="3" />{months.map((m, i) => <circle key={m.label} cx={10 + i * 96} cy={135 - m.amount / maxMonth * 115} r="4" fill="var(--green)" />)}</svg>
-          <div className="row spread">{months.map(m => <span key={m.label} title={money(m.amount)}>{m.label}<small>{money(m.amount)}</small>
-          </span>)}</div>
-        </div>
+        <div className="panel-heading"><h2>By group</h2><span className="subtle-label">{range.label.toUpperCase()}</span></div>
+        <div className="member-chart">{groupTotals.length ? groupTotals.map((item, index) => <div key={item.name}>
+          <div className="row spread"><strong>{item.name}</strong><small>{money(item.amount)}</small></div>
+          <div className="personal-category-track"><div style={{ width: `${item.amount / maxGroup * 100}%`, background: `var(--chart-${index % 7})` }} /></div>
+        </div>) : <p className="helper">No group activity in this range.</p>}</div>
+      </section>
+    </div>
+  </>;
+}
+
+function PersonalAnalytics({ entries, range, loading }: { entries: PersonalInsightEntry[]; range: InsightRange; loading: boolean }) {
+  const expenses = entries.filter(entry => entry.kind === 'expense');
+  const income = entries.filter(entry => entry.kind === 'income');
+  const totalExpense = expenses.reduce((sum, entry) => sum + entry.amount, 0);
+  const totalIncome = income.reduce((sum, entry) => sum + entry.amount, 0);
+  const net = totalIncome - totalExpense;
+  const summarize = (rows: PersonalInsightEntry[]) => {
+    const totals = new Map<string, number>();
+    for (const entry of rows) totals.set(entry.category, (totals.get(entry.category) || 0) + entry.amount);
+    return [...totals].map(([name, amount]) => ({ name, amount })).sort((a, b) => b.amount - a.amount);
+  };
+  const spendCategories = summarize(expenses);
+  const incomeCategories = summarize(income);
+  const dateList = entries.map(entry => entry.date).sort();
+  const chartStart = range.start || dateList[0] || range.end;
+  const { buckets } = getInsightBuckets(chartStart, range.end);
+  const series = buckets.map(bucket => ({
+    ...bucket,
+    expense: expenses.filter(entry => entry.date >= bucket.start && entry.date <= bucket.end).reduce((sum, entry) => sum + entry.amount, 0),
+    income: income.filter(entry => entry.date >= bucket.start && entry.date <= bucket.end).reduce((sum, entry) => sum + entry.amount, 0),
+  }));
+  const maximum = Math.max(1, ...series.flatMap(item => [item.expense, item.income]));
+  return <>
+    <div className="analytics-summary personal-analytics-summary">
+      <span>Personal spending · {range.label}</span><strong>{loading ? 'Loading…' : money(totalExpense)}</strong>
+      <p>Private expenses and recurring costs. Account transfers are excluded.</p>
+      <dl><div><dt>Income</dt><dd>{money(totalIncome)}</dd></div><div><dt>Income after spending</dt><dd className={net < 0 ? 'negative' : 'positive'}>{net < 0 ? '−' : ''}{money(Math.abs(net))}</dd></div><div><dt>Income used</dt><dd>{totalIncome ? `${Math.round(totalExpense / totalIncome * 100)}%` : '—'}</dd></div></dl>
+    </div>
+    <div className="analytics-grid personal-analytics-grid">
+      <DonutPanel title="Spending by category" total={totalExpense} items={spendCategories} emptyMessage="Add Personal expenses to see the category breakdown." />
+      <DonutPanel title="Income by source" total={totalIncome} items={incomeCategories} emptyMessage="Add income to see your sources." />
+      <section className="panel personal-cashflow-panel">
+        <div className="panel-heading"><h2>Income and spending over time</h2><span className="row chart-key"><i />Spending<i />Income</span></div>
+        {entries.length ? <div className="bar-chart personal-cashflow-chart" data-scroll={series.length > 14 || undefined}>{series.map(item => <div className="bar-column" key={item.start} title={`${item.start} – ${item.end}: spent ${money(item.expense)}, income ${money(item.income)}`}>
+          <span>{money(item.expense + item.income)}</span><div className="bar-track personal-bar-pair"><div style={{ height: `${item.expense / maximum * 100}%` }} /><div style={{ height: `${item.income / maximum * 100}%` }} /></div><small>{item.label}</small>
+        </div>)}</div> : <p className="helper">Your Personal history will appear here once you add income or expenses.</p>}
       </section>
     </div>
   </>;
@@ -1027,6 +1121,7 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
       <div className="form-stack">
         <ThemeSettings />
         <PushNotificationsSettings profileId={profile.id} demo={demo} online={online} />
+        <TelegramLinkSettings demo={demo} online={online} />
         <section className="panel settings-panel">
           <h3>Your data belongs to you.</h3>
           <p className="helper">Export your groups and Personal data as JSON. Restore merges records that are missing and keeps current records when IDs overlap.</p>

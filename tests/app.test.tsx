@@ -25,9 +25,11 @@ describe('app flows', () => {
     await click(button('Explore the demo'));
     expect(host.textContent).toContain('Less figuring. More living.');
     expect(localStorage.getItem('splitfree-mode')).toBe('demo');
+    await click(button('Groups'));
     const group = host.querySelector('.group-card') as HTMLElement;
     await click(group);
     expect(host.querySelector('h1')?.textContent).toBe('Goa, with the gang');
+    await click(host.querySelector('.group-tools summary') as HTMLElement);
     await click(button('Group insights'));
     expect(host.textContent).toContain('Your money, in perspective.');
     expect(host.querySelector('.donut')).not.toBeNull();
@@ -36,9 +38,9 @@ describe('app flows', () => {
     await click(button('Explore the demo'));
     const groupsBefore = JSON.parse(localStorage.getItem('splitfree-demo-v1')!).groups;
     await click(button('Personal'));
-    await vi.dynamicImportSettled();
-    await act(async () => {});
-    await click(button('Add personal expense'));
+    await act(async () => { await vi.dynamicImportSettled(); });
+    await click(button('Add'));
+    await click(button('Expense'));
     await input(host.querySelector('dialog input[name="description"]')!, 'Coffee on my own');
     await input(host.querySelector('dialog input[name="amount"]')!, '125.50');
     await act(async () => { host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
@@ -52,8 +54,7 @@ describe('app flows', () => {
   it('records income, a budget, and a recurring expense in Personal', async () => {
     await click(button('Explore the demo'));
     await click(button('Personal'));
-    await vi.dynamicImportSettled();
-    await act(async () => {});
+    await act(async () => { await vi.dynamicImportSettled(); });
     const submit = () => act(async () => {
       host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
     });
@@ -85,16 +86,30 @@ describe('app flows', () => {
   });
   it('creates a group from the dashboard and keeps it in local storage', async () => {
     await click(button('Explore the demo'));
-    await click(button('New group'));
+    await click(button('Add'));
+    await click(button('Create group'));
     const name = host.querySelector('dialog input') as HTMLInputElement;
     await input(name, 'Hiking buddies');
     await act(async () => { host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
     expect(host.querySelector('h1')?.textContent).toBe('Hiking buddies');
     expect(localStorage.getItem('splitfree-demo-v1')).toContain('Hiking buddies');
   });
+  it('scopes the Add menu to the current area and keeps a switch between them', async () => {
+    await click(button('Explore the demo'));
+    await click(button('Groups'));
+    await click(button('Add'));
+    expect(host.querySelector('dialog h2')?.textContent).toBe('Add to Groups');
+    expect(button('Group expense')).toBeTruthy();
+    expect(button('Income')).toBeUndefined();
+    await click(button('Looking for personal options? Switch to Personal'));
+    expect(host.querySelector('dialog h2')?.textContent).toBe('Add to Personal');
+    expect(button('Income')).toBeTruthy();
+    expect(button('Group expense')).toBeUndefined();
+  });
   it('records an equal expense and an audit entry', async () => {
     await click(button('Explore the demo'));
-    await click(button('Add expense'));
+    await click(button('Add'));
+    await click(button('Group expense'));
     const inputs = host.querySelectorAll('dialog input');
     await input(inputs[1] as HTMLInputElement, 'A test dinner');
     await input(inputs[2] as HTMLInputElement, '100.01');
@@ -112,7 +127,7 @@ describe('app flows', () => {
   });
   it('keeps an open expense draft intact while changing appearance', async () => {
     await click(button('Explore the demo'));
-    await click(button('Add expense'));
+    await click(button('Add')); await click(button('Group expense'));
     const dialog = host.querySelector('dialog')!;
     const description = dialog.querySelectorAll('input')[1] as HTMLInputElement;
     await input(description, 'Keep this dinner draft');
@@ -146,11 +161,11 @@ describe('app flows', () => {
     }) => e.splitType === 'SETTLEMENT')).toBe(true);
   });
   it('restores a closed draft and clears it only after a successful save', async () => {
-    await click(button('Explore the demo')); await click(button('Add expense'));
+    await click(button('Explore the demo')); await click(button('Add')); await click(button('Group expense'));
     const inputs = host.querySelectorAll('dialog input'); await input(inputs[1] as HTMLInputElement, 'Do not lose this dinner'); await input(inputs[2] as HTMLInputElement, '45.67');
     const key = 'splitfree-expense-draft-demo-me'; expect(localStorage.getItem(key)).toContain('Do not lose this dinner');
     await act(async () => root.unmount()); root = createRoot(host); await act(async () => root.render(<App />));
-    await click(button('Add expense'));
+    await click(button('Add')); await click(button('Group expense'));
     expect((host.querySelectorAll('dialog input')[1] as HTMLInputElement).value).toBe('Do not lose this dinner');
     expect(host.textContent).toContain('saved draft');
     await act(async () => { host.querySelector('dialog form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })); });
@@ -173,7 +188,7 @@ describe('app flows', () => {
     const restored = JSON.parse(localStorage.getItem('splitfree-demo-v1')!).groups[0].expenses.find((e: { id: string }) => e.id === original.id); expect(restored).toEqual(original); expect(button('Restore expense')).toBeUndefined();
   });
   it('saves group split defaults and applies them to new bills', async () => {
-    await click(button('Explore the demo')); await click(host.querySelector('.group-card') as HTMLElement); await click(button('Split defaults'));
+    await click(button('Explore the demo')); await click(button('Groups')); await click(host.querySelector('.group-card') as HTMLElement); await click(host.querySelector('.group-tools summary') as HTMLElement); await click(button('Split defaults'));
     const select = host.querySelector('dialog select') as HTMLSelectElement;
     await act(async () => { select.value = 'PERCENT'; select.dispatchEvent(new Event('change', { bubbles: true })); });
     let checks = host.querySelectorAll('dialog input[type="checkbox"]'); await click(checks[2] as HTMLElement); checks = host.querySelectorAll('dialog input[type="checkbox"]'); await click(checks[3] as HTMLElement);

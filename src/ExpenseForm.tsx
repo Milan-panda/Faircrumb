@@ -25,6 +25,10 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
   const [values, setValues] = useState<Record<string, string>>(() => existing?.splitValues || (!existing ? draft?.values || defaults.values : undefined) || Object.fromEntries(existing?.splits.map(s => [s.memberId, existing.splitType === 'PERCENT' ? String(s.owed / existing.amount * 100) : String(s.owed / 100)]) || []));
   const [payer, setPayer] = useState(existing?.splits.find(s => s.paid > 0)?.memberId || draft?.payer || me);
   const [multi, setMulti] = useState(() => existing ? (existing.splits.filter(s => s.paid > 0).length || 0) > 1 : draft?.multi || false);
+  const [advancedOpen, setAdvancedOpen] = useState(() => existing
+    ? existing.splitType !== 'EQUAL' || existing.excluded || !!existing.receipt || existing.splits.filter(s => s.owed > 0).length !== group.members.length || existing.splits.filter(s => s.paid > 0).length > 1
+    : draft ? draft.mode !== 'EQUAL' || draft.excluded || draft.multi || draft.selected.length !== group.members.length || !!draft.receipt
+      : defaults.mode !== 'EQUAL' || defaults.participants.length !== group.members.length);
   const [paid, setPaid] = useState<Record<string, string>>(() => !existing && draft ? draft.paid : Object.fromEntries(existing?.splits.map(s => [s.memberId, String(s.paid / 100)]) || []));
   const [extra, setExtra] = useState(existing?.extra || draft?.extra || '0');
   const [error, setError] = useState('');
@@ -85,7 +89,7 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
     {!existing && group.defaultSplit && <p className="helper">This group has a saved default split. Adjust any share below for this bill.</p>}
     <div className="form-grid">
       <Field label="Group">
-        <select value={groupId} disabled={!!existing} onChange={e => { setGroupId(e.target.value); setReceipt(''); setValues({}); setPaid({}); const next = groups.find(g => g.id === e.target.value)!; const preset = groupSplitDefaults(next); setSelected(preset.participants); setMode(preset.mode); setValues(preset.values); setPayer(next.members.some(m => m.id === me) ? me : next.members[0].id); }}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
+        <select value={groupId} disabled={!!existing} onChange={e => { setGroupId(e.target.value); setReceipt(''); setValues({}); setPaid({}); const next = groups.find(g => g.id === e.target.value)!; const preset = groupSplitDefaults(next); setSelected(preset.participants); setMode(preset.mode); setAdvancedOpen(preset.mode !== 'EQUAL' || preset.participants.length !== next.members.length); setPayer(next.members.some(m => m.id === me) ? me : next.members[0].id); }}>{groups.map(g => <option key={g.id} value={g.id}>{g.name}</option>)}</select>
       </Field>
       <Field label="Date">
         <input type="date" value={date} required onChange={e => setDate(e.target.value)} />
@@ -106,51 +110,41 @@ export default function ExpenseForm({ groups, initialGroup, me, existing, onSave
       </Field>
     </div>
     {settlementReview && <p className="confirmation-notice" role="status">This group has settlement records. Saving these balance changes will recalculate the current debt, but existing settlements will remain as recorded payments. Review them afterward.</p>}
-    <div className="row spread">
-      <span className="label">Paid by</span>
-      <button type="button" className="text-button" onClick={() => setMulti(!multi)}>{multi ? <Minus size={14} /> : <Plus size={14} />} {multi ? 'Single payer' : 'Multiple payers'}</button>
-    </div>{multi ? <div className="split-list">{group.members.map(m => <label className="split-row" key={m.id}>
-      <span className="row">
-        <Avatar member={m} small />{m.name}</span>
-      <input aria-label={`${m.name} paid`} inputMode="decimal" placeholder="0.00" value={paid[m.id] || ''} onChange={e => setPaid({ ...paid, [m.id]: e.target.value })} />
-    </label>)}</div> : <select aria-label="Paid by" value={payer} onChange={e => setPayer(e.target.value)}>{group.members.map(m => <option key={m.id} value={m.id}>{m.name}{m.id === me ? ' (you)' : ''}</option>)}</select>}<div className="row spread">
-      <span className="label">Split the bill</span>
-      <select className="compact-select" aria-label="Split method" value={mode} onChange={e => { setMode(e.target.value); setValues({}); }}>{[['EQUAL', 'Equally'], ['EXACT', 'Exact amounts'], ['PERCENT', 'Percentages'], ['SHARES', 'By shares'], ['ITEMIZED', 'Items + extras']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
-    </div>{mode === 'ITEMIZED' && <Field label="Tax + tip + delivery − discount (₹)" hint="Enter each person's item subtotal below. Extras follow the same proportions.">
-      <input inputMode="decimal" value={extra} onChange={e => setExtra(e.target.value)} />
-    </Field>}<div className="split-list">{group.members.map(m => {
-      const index = selected.indexOf(m.id); return <div className="split-row" key={m.id}>
-        <label className="row">
-          <input type="checkbox" checked={index >= 0} onChange={() => setSelected(index >= 0 ? selected.filter(id => id !== m.id) : [...selected, m.id])} />
-          <Avatar member={m} small />{m.name}{m.id === me && <small>you</small>}</label>{index >= 0 && (mode === 'EQUAL' ? <span className="split-value">{preview.length ? money(preview[index]) : '—'}</span> : <div className="row">
-            <input aria-label={`${m.name} ${mode === 'PERCENT' ? 'percentage' : 'share'}`} inputMode="decimal" placeholder={mode === 'SHARES' ? '1' : '0'} value={values[m.id] || ''} onChange={e => setValues({ ...values, [m.id]: e.target.value })} />{mode === 'PERCENT' ? '%' : mode === 'SHARES' ? '×' : '₹'}</div>)}</div>;
-    })}</div>{preview.length > 0 && mode !== 'EQUAL' && <p className="helper">{selected.map((id, i) => `${group.members.find(m => m.id === id)?.name.split(' ')[0]}: ${money(preview[i])}`).join(' · ')}. Any leftover paise go to the participant with the earliest profile ID.</p>}{preview.length > 0 && mode === 'EQUAL' && <p className="helper">Any leftover paise go to the participant with the earliest profile ID.</p>}<label className="check-label">
-      <input type="checkbox" checked={excluded} onChange={e => setExcluded(e.target.checked)} />
-      <span>Exclude from spending insights<small>For personal transfers or loans. Balances still count.</small>
-      </span>
-    </label>
-    <div className="receipt-field">
-      <span className="label row">
-        <Paperclip size={14} /> Receipt (optional)</span>{receipt ? <div className="row spread helper">
-          <span>Receipt attached</span>
-          <button type="button" className="icon-button" aria-label="Remove receipt" onClick={() => setReceipt('')}>
-            <X size={15} />
-          </button>
-        </div> : <label className="field">
-          <input aria-label="Upload receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={!upload || uploading || group.revision === 0} onChange={async (e) => {
-            const file = e.target.files?.[0]; if (!file || !upload)
-              return; setUploading(true); setError(''); try {
-                setReceipt(await upload(group, file));
-              }
-            catch (e) {
-              setError((e as Error).message);
-            }
-            finally {
-              setUploading(false);
-            }
-          }} />
-          <small>{uploading ? 'Uploading receipt…' : !upload ? 'Connect Supabase to attach receipts.' : group.revision === 0 ? 'Let this group sync before attaching a receipt.' : 'JPG, PNG, WebP or PDF · up to 5 MB · requires internet'}</small>
-        </label>}</div>{error && <p className="form-error" role="alert">{error}</p>}<button className="button primary full" type="submit" disabled={uploading}>{settlementReview ? 'Confirm changes and update balances' : existing ? 'Save changes' : 'Add expense'} <Plus size={17} />
+    {!multi && <Field label="Paid by"><select aria-label="Paid by" value={payer} onChange={e => setPayer(e.target.value)}>{group.members.map(m => <option key={m.id} value={m.id}>{m.name}{m.id === me ? ' (you)' : ''}</option>)}</select></Field>}
+    {multi && <p className="helper">Several people paid this bill. Add each amount in Split options.</p>}
+    <details className="expense-options" open={advancedOpen} onToggle={event => setAdvancedOpen(event.currentTarget.open)}>
+      <summary><span>Split options</span><small>{mode === 'EQUAL' ? `Equal · ${selected.length} participants` : `${mode.toLowerCase()} · ${selected.length} participants`}</small></summary>
+      <div className="expense-options-content">
+        <div className="row spread expense-option-heading"><span className="label">Paid by</span>
+          <button type="button" className="text-button" onClick={() => { setMulti(!multi); if (!multi) setAdvancedOpen(true); }}>{multi ? <Minus size={14} /> : <Plus size={14} />}{multi ? 'Single payer' : 'Multiple payers'}</button>
+        </div>
+        {multi && <div className="split-list">{group.members.map(m => <label className="split-row" key={m.id}><span className="row"><Avatar member={m} small />{m.name}</span>
+          <input aria-label={`${m.name} paid`} inputMode="decimal" placeholder="0.00" value={paid[m.id] || ''} onChange={e => setPaid({ ...paid, [m.id]: e.target.value })} />
+        </label>)}</div>}
+        <div className="row spread expense-option-heading"><span className="label">Split the bill</span>
+          <select className="compact-select" aria-label="Split method" value={mode} onChange={e => { setMode(e.target.value); setValues({}); setAdvancedOpen(true); }}>{[['EQUAL', 'Equally'], ['EXACT', 'Exact amounts'], ['PERCENT', 'Percentages'], ['SHARES', 'By shares'], ['ITEMIZED', 'Items + extras']].map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+        </div>
+        {mode === 'ITEMIZED' && <Field label="Tax + tip + delivery − discount (₹)" hint="Enter each person's item subtotal below. Extras follow the same proportions."><input inputMode="decimal" value={extra} onChange={e => setExtra(e.target.value)} /></Field>}
+        <div className="split-list">{group.members.map(m => {
+          const index = selected.indexOf(m.id); return <div className="split-row" key={m.id}>
+            <label className="row"><input type="checkbox" checked={index >= 0} onChange={() => setSelected(index >= 0 ? selected.filter(id => id !== m.id) : [...selected, m.id])} />
+              <Avatar member={m} small />{m.name}{m.id === me && <small>you</small>}</label>{index >= 0 && (mode === 'EQUAL' ? <span className="split-value">{preview.length ? money(preview[index]) : '—'}</span> : <div className="row">
+                <input aria-label={`${m.name} ${mode === 'PERCENT' ? 'percentage' : 'share'}`} inputMode="decimal" placeholder={mode === 'SHARES' ? '1' : '0'} value={values[m.id] || ''} onChange={e => setValues({ ...values, [m.id]: e.target.value })} />{mode === 'PERCENT' ? '%' : mode === 'SHARES' ? '×' : '₹'}</div>)}</div>;
+        })}</div>
+        {preview.length > 0 && mode !== 'EQUAL' && <p className="helper">{selected.map((id, i) => `${group.members.find(m => m.id === id)?.name.split(' ')[0]}: ${money(preview[i])}`).join(' · ')}. Any leftover paise go to the participant with the earliest profile ID.</p>}
+        {preview.length > 0 && mode === 'EQUAL' && <p className="helper">Any leftover paise go to the participant with the earliest profile ID.</p>}
+        <label className="check-label"><input type="checkbox" checked={excluded} onChange={e => setExcluded(e.target.checked)} /><span>Exclude from spending insights<small>Balances still count.</small></span></label>
+        <div className="receipt-field"><span className="label row"><Paperclip size={14} />Receipt (optional)</span>{receipt ? <div className="row spread helper"><span>Receipt attached</span>
+          <button type="button" className="icon-button" aria-label="Remove receipt" onClick={() => setReceipt('')}><X size={15} /></button>
+        </div> : <label className="field"><input aria-label="Upload receipt" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" disabled={!upload || uploading || group.revision === 0} onChange={async e => {
+          const file = e.target.files?.[0]; if (!file || !upload) return;
+          setUploading(true); setError('');
+          try { setReceipt(await upload(group, file)); }
+          catch (e) { setError((e as Error).message); }
+          finally { setUploading(false); }
+        }} /><small>{uploading ? 'Uploading receipt…' : !upload ? 'Connect Supabase to attach receipts.' : group.revision === 0 ? 'Let this group sync before attaching a receipt.' : 'JPG, PNG, WebP or PDF · up to 5 MB'}</small></label>}</div>
+      </div>
+    </details>{error && <p className="form-error" role="alert">{error}</p>}<button className="button primary full" type="submit" disabled={uploading}>{settlementReview ? 'Confirm changes and update balances' : existing ? 'Save changes' : 'Add expense'} <Plus size={17} />
     </button>
   </form>;
 }

@@ -32,7 +32,7 @@ it('asks signed-out recipients for email and password before looking up the link
   expect(host.textContent).toContain('using the email this group invitation was sent to');
   expect(host.querySelector('input[type=email]')).toBeTruthy();
   expect(host.querySelector('input[type=password]')).toBeTruthy();
-  expect(mock.rpc).not.toHaveBeenCalled();
+  expect(mock.rpc).toHaveBeenCalledWith('preview_email_invite', { p_token: token });
 });
 
 it('previews the invitation and joins only after the recipient accepts', async () => {

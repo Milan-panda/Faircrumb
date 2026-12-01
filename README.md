@@ -18,7 +18,7 @@ Open the URL printed by Vite. Without Supabase credentials, select **Explore the
 
 1. Create a fresh Supabase project. Apply all SQL files in `supabase/migrations/` in filename order.
 2. Enable email/password Auth and **Confirm email**. Disable anonymous sign-ins. Set the minimum password length to 12 and configure the confirmation email sender, Site URL and allowed redirect URLs for your app.
-3. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_WEB_PUSH_PUBLIC_KEY` in `.env.local` using the project URL, publishable key, and Web Push VAPID public key.
+3. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, `VITE_WEB_PUSH_PUBLIC_KEY`, and `VITE_TELEGRAM_BOT_USERNAME` in `.env.local` using your project values. The Telegram username is public and does not include the leading `@`.
 4. Restart Vite. Create an account with your name, email and password, then verify the email. You can add a username later in Settings.
 5. Create a group, invite someone by email and copy the link to share. The recipient can also accept or decline in Notifications after verifying the invited address.
 
@@ -143,3 +143,30 @@ supabase secrets set --env-file supabase/.env.push.local
 ```
 
 Use your own generated values in the SQL and environment file, and replace the example VAPID subject with a contact email you control. Set `VITE_WEB_PUSH_PUBLIC_KEY` to the same VAPID public key in `.env.local` and the frontend hosting environment, then rebuild/redeploy the frontend. Users can enable push separately on each browser or installed device. For Vercel, set this environment variable before deploying so it is included in the client build.
+
+### Telegram bot
+
+The Telegram integration supports private chats with the faircrumb bot. Users link a signed-in, email-verified faircrumb account from **Settings → Telegram** with a one-time code. The bot provides `/balance`, `/accounts`, `/groups`, `/add`, `/cancel`, and `/unlink`. Group and Personal expenses require a final confirmation before saving. Telegram-created group expenses use the shared ledger, create audit history, and notify included members.
+
+1. In Telegram, open **@BotFather**, run `/newbot`, and save the bot token. Set the bot username as `VITE_TELEGRAM_BOT_USERNAME` in `.env.local` and your frontend hosting environment.
+2. Copy `supabase/.env.telegram.local.example` to `supabase/.env.telegram.local`. Add the BotFather token as `TELEGRAM_BOT_TOKEN`; generate `TELEGRAM_WEBHOOK_SECRET` with `openssl rand -hex 32`. Keep this file private and uncommitted.
+3. Apply `supabase/migrations/202612010004_telegram_bot.sql` after the earlier migrations.
+4. Deploy the function and secrets (add `--project-ref YOUR_PROJECT_REF` if the CLI project is not linked):
+
+   ```bash
+   supabase functions deploy telegram-bot
+   supabase secrets set --env-file supabase/.env.telegram.local
+   ```
+
+5. Register Telegram’s webhook using the same token and secret:
+
+   ```bash
+   set -a
+   . supabase/.env.telegram.local
+   set +a
+   curl --fail --silent --show-error "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/setWebhook" \
+     --data-urlencode "url=https://YOUR_PROJECT_REF.supabase.co/functions/v1/telegram-bot" \
+     --data-urlencode "secret_token=${TELEGRAM_WEBHOOK_SECRET}"
+   ```
+
+6. Rebuild/redeploy the frontend. Users can then create a link code in faircrumb Settings and open the bot from the private link shown there.

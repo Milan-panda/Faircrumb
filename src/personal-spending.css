@@ -29,6 +29,17 @@
 .personal-total dd { margin: 5px 0 0; font-weight: 650; overflow-wrap: anywhere; }
 .personal-categories, .personal-activity { min-width: 0; padding: clamp(14px, 2.5vw, 24px); }
 .personal-categories h2, .personal-activity h2 { font-size: 1.2rem; }
+.personal-insights { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.personal-insight-card { min-width: 0; padding: clamp(14px, 2.5vw, 24px); }
+.personal-insight-card h2 { font-size: 1.2rem; }
+.personal-insight-card .personal-activity-heading > strong { font-size: 1rem; white-space: nowrap; }
+.personal-insight-card ul { list-style: none; margin: 0; padding: 0; }
+.personal-insight-card li { margin-top: 15px; font-size: .82rem; }
+.personal-insight-card li .row { gap: 10px; }
+.personal-insight-card li .row > span { display: flex; align-items: center; gap: 8px; }
+.personal-insight-card li .row i { font-style: normal; }
+.personal-insight-card li .row strong { white-space: nowrap; }
+.personal-insight-card li small { display: inline-block; margin-top: 5px; }
 .personal-categories ul, .personal-transactions { list-style: none; margin: 0; padding: 0; }
 .personal-categories li { margin-top: 14px; font-size: .82rem; }
 .personal-category-track { height: 5px; margin-top: 6px; border-radius: 10px; background: var(--surface-soft); }
@@ -58,7 +69,7 @@
 .personal-transaction-copy { display: grid; gap: 3px; overflow-wrap: anywhere; }
 .personal-transaction-copy small, .personal-private-note { color: var(--text-secondary); }
 .personal-private-note { display: flex; align-items: center; gap: 7px; }
-@media (max-width: 700px) { .personal-summary { grid-template-columns: 1fr; } }
+@media (max-width: 700px) { .personal-summary, .personal-insights { grid-template-columns: 1fr; } }
 .personal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .personal-tabs { flex-wrap: wrap; }
 .personal-category-track[data-over] > div { background: var(--danger); }
@@ -71,4 +82,31 @@
 .personal-account-card span { display: grid; gap: 4px; min-width: 0; }
 .personal-account-card small { color: var(--text-secondary); text-transform: capitalize; }
 .personal-account-card > strong { text-align: right; overflow-wrap: anywhere; }
+.personal-account-disclosure > summary,
+.personal-recurring-disclosure > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  color: var(--text-secondary);
+  font-size: .82rem;
+  font-weight: 600;
+  list-style: none;
+}
+.personal-account-disclosure > summary::-webkit-details-marker,
+.personal-recurring-disclosure > summary::-webkit-details-marker { display: none; }
+.personal-account-disclosure > summary::after,
+.personal-recurring-disclosure > summary::after { content: '+'; color: var(--accent); font-size: 18px; }
+.personal-account-disclosure[open] > summary::after,
+.personal-recurring-disclosure[open] > summary::after { content: '−'; }
+.personal-recurring-disclosure > summary small { color: var(--text-secondary); font-weight: 450; }
+.recurring-add { margin: 8px 0 12px; }
 .personal-transaction .muted { font-size: .72rem; white-space: nowrap; }
+@media (max-width: 700px) {
+  .personal-activity-heading { align-items: flex-start; }
+  .personal-activity-heading > .button { min-height: 44px; }
+  .personal-transaction { min-height: 56px; gap: 8px; }
+  .personal-account-card { min-height: 64px; }
+}

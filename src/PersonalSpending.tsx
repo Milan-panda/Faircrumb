@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, FolderHeart, LockKeyhole, Plus, Repeat, Wallet } from 'lucide-react';
 import { Empty, Field, Modal } from './components';
-import { categories, categoryIcons, cents, localDate, money, uid, type Expense, type Group } from './lib/domain';
-import { accountRecords, incomeCategories, isIncome, monthlySpending, personalCsv, spendingAmount, type CategoryBudget, type PersonalAccount, type PersonalExpense, type PersonalTransfer, type SpendingEntry } from './lib/personal';
+import { categoryIcons, cents, localDate, money, uid, type Expense, type Group } from './lib/domain';
+import { accountRecords, incomeCategories, isIncome, monthlySpending, personalCsv, personalExpenseCategories, spendingAmount, type CategoryBudget, type PersonalAccount, type PersonalExpense, type PersonalTransfer, type SpendingEntry } from './lib/personal';
 import { usePersonalExpenses } from './lib/usePersonalExpenses';
 import './personal-spending.css';
 
@@ -66,7 +66,7 @@ function TransactionForm({ editor, date, accounts, save, remove, close }: {
   const { mode, record } = editor;
   const recurring = mode === 'recurring';
   const income = mode === 'income';
-  const options = income ? incomeCategories : categories;
+  const options = income ? incomeCategories : personalExpenseCategories;
   const [id] = useState(() => record?.id ?? uid());
   async function submit(fields: FormData) {
     const description = String(fields.get('description')).trim();
@@ -134,7 +134,7 @@ function TransferForm({ mode, date, accounts, close, save }: { mode: 'transfer' 
 function BudgetForm({ budgets, close, save }: {
   budgets: CategoryBudget[]; close: () => void; save: (category: string, amount: number | null) => Promise<void>;
 }) {
-  const [category, setCategory] = useState(categories[0]);
+  const [category, setCategory] = useState(personalExpenseCategories[0]);
   const existing = budgets.find(budget => budget.category === category);
   return <PersonalForm title="Set category budget" submitLabel="Save budget" close={close}
     remove={existing ? () => save(category, null) : undefined} removeText="Remove this category’s budget for the selected month?"
@@ -144,7 +144,7 @@ function BudgetForm({ budgets, close, save }: {
       await save(category, amount);
     }}>
     <Field label="Category"><select value={category} onChange={event => setCategory(event.target.value)}>
-      {categories.map(item => <option key={item}>{item}</option>)}
+      {personalExpenseCategories.map(item => <option key={item}>{item}</option>)}
     </select></Field>
     <Field label="Monthly limit (₹)"><input key={category} name="budget" inputMode="decimal" required defaultValue={existing ? (existing.amount / 100).toFixed(2) : ''} /></Field>
   </PersonalForm>;
@@ -153,7 +153,7 @@ function BudgetForm({ budgets, close, save }: {
 function CategoryBreakdown({ expenses, budgets, total, canEdit, openBudget }: {
   expenses: SpendingEntry[]; budgets: CategoryBudget[]; total: number; canEdit: boolean; openBudget: () => void;
 }) {
-  const items = categories.map(category => ({
+  const items = personalExpenseCategories.map(category => ({
     category,
     spent: expenses.filter(entry => entry.source !== 'transfer' && entry.expense.category === category).reduce((sum, entry) => sum + spendingAmount(entry), 0),
     limit: budgets.find(budget => budget.category === category)?.amount ?? 0,
@@ -178,9 +178,9 @@ function CategoryBreakdown({ expenses, budgets, total, canEdit, openBudget }: {
   </section>;
 }
 
-function TransactionList({ entries, source, loading, canEdit, setSource, open, addIncome }: {
+function TransactionList({ entries, source, loading, canEdit, canExport, setSource, open, addIncome, exportTransactions }: {
   entries: SpendingEntry[]; source: Source; loading: boolean; canEdit: boolean;
-  setSource: (source: Source) => void; open: (entry: SpendingEntry) => void; addIncome: () => void;
+  canExport: boolean; setSource: (source: Source) => void; open: (entry: SpendingEntry) => void; addIncome: () => void; exportTransactions: () => void;
 }) {
   const visible = entries.filter(entry => source === 'all' || (source === 'income' ? isIncome(entry) : entry.source === source && !isIncome(entry)));
   return <section className="panel personal-activity">
@@ -189,9 +189,10 @@ function TransactionList({ entries, source, loading, canEdit, setSource, open, a
       <div className="tabs personal-tabs" role="group" aria-label="Filter transactions">
         {sources.map(option => <button type="button" key={option.id} aria-pressed={source === option.id} className={source === option.id ? 'selected' : ''} onClick={() => setSource(option.id)}>{option.label}</button>)}
       </div>
-      {source === 'income' && <button type="button" className="button primary" disabled={!canEdit} onClick={addIncome}>
-        <Plus size={16} /> Add income
-      </button>}
+      <div className="row personal-list-actions">
+        <button type="button" className="button" disabled={!canExport} onClick={exportTransactions}><ArrowDownToLine size={15} />Export CSV</button>
+        {source === 'income' && <button type="button" className="button primary" disabled={!canEdit} onClick={addIncome}><Plus size={16} />Add income</button>}
+      </div>
     </div>
     {loading && !visible.length ? <p className="helper" role="status">Loading transactions…</p>
       : !visible.length ? <Empty title={source === 'income' ? 'No income this month' : 'No transactions here'} detail={source === 'income' ? 'Log income such as a salary payment or freelance work.' : 'Try another month or add a transaction.'} />
@@ -217,14 +218,15 @@ function TransactionList({ entries, source, loading, canEdit, setSource, open, a
   </section>;
 }
 
-export default function PersonalSpending({ groups, profileId, demo, online, openGroupExpense, exportMonth, quickAdd, onQuickAddConsumed }: {
+export default function PersonalSpending({ groups, profileId, demo, online, openGroupExpense, exportMonth, quickAdd, openAddMenu, onQuickAddConsumed }: {
   groups: Group[];
   profileId: string;
   demo: boolean;
   online: boolean;
   openGroupExpense: (group: Group, expense: Expense) => void;
   exportMonth: (month: string, csv: string) => void;
-  quickAdd?: { mode: 'expense' | 'income'; id: number };
+  quickAdd?: { mode: 'expense' | 'income' | 'recurring' | 'transfer' | 'payment' | 'account'; id: number };
+  openAddMenu: () => void;
   onQuickAddConsumed?: () => void;
 }) {
   const today = localDate();
@@ -235,7 +237,9 @@ export default function PersonalSpending({ groups, profileId, demo, online, open
   useEffect(() => {
     if (!quickAdd || handledQuickAdd.current === quickAdd.id) return;
     handledQuickAdd.current = quickAdd.id;
-    setEditor({ mode: quickAdd.mode });
+    if (quickAdd.mode === 'expense' || quickAdd.mode === 'income' || quickAdd.mode === 'recurring') setEditor({ mode: quickAdd.mode });
+    else if (quickAdd.mode === 'account') setEditor({ mode: 'account' });
+    else setEditor({ mode: quickAdd.mode });
     onQuickAddConsumed?.();
   }, [quickAdd, onQuickAddConsumed]);
   const { expenses, budgets, accounts, transfers, loading, available, canEdit: dataCanEdit, pending, error, retry, change, saveBudget, saveAccount, deleteAccount, saveTransfer } = usePersonalExpenses(profileId, demo, online, month);
@@ -266,25 +270,12 @@ export default function PersonalSpending({ groups, profileId, demo, online, open
         <p>Your income, private expenses, and share of group bills.</p>
       </div>
       <div className="personal-actions">
-        <button type="button" className="button" disabled={!available || !!error} onClick={() => exportMonth(month, personalCsv(entries))}><ArrowDownToLine size={16} /> Export CSV</button>
-        <button type="button" className="button" disabled={!canEdit || !available} onClick={() => setEditor({ mode: 'account' })}><Plus size={16} /> Add account</button>
-        <button type="button" className="button" disabled={!canEdit || !available || accounts.length < 2} onClick={() => setEditor({ mode: 'transfer' })}><ArrowLeftRight size={16} /> Transfer</button>
-        <button type="button" className="button" disabled={!canEdit || !available || !accounts.some(account => account.kind === 'credit') || !accounts.some(account => account.kind !== 'credit')} onClick={() => setEditor({ mode: 'payment' })}>Pay card</button>
-        <button type="button" className="button" disabled={!canEdit} onClick={() => setEditor({ mode: 'income' })}><Plus size={16} /> Add income</button>
-        <button type="button" className="button primary" disabled={!canEdit} onClick={() => setEditor({ mode: 'expense' })}><Plus size={17} /> Add personal expense</button>
+        <button type="button" className="button primary" disabled={!canEdit} onClick={openAddMenu}><Plus size={17} />Add</button>
       </div>
     </header>
     {!canEdit && <p className="confirmation-notice">You’re offline. Showing available transactions. Reconnect to make changes.</p>}
     {pending > 0 && !error && <p className="confirmation-notice" role="status">{online ? 'Personal changes are waiting to sync.' : 'Personal changes are saved on this device and will sync when you reconnect.'} {pending} pending.</p>}
     {error && <p className="form-error" role="alert">{pending ? `Could not sync ${pending} personal change${pending === 1 ? '' : 's'}.` : 'Could not refresh personal data.'} {error} <button type="button" className="text-button" disabled={!online} onClick={retry}>Retry</button></p>}
-    <section className="panel personal-accounts">
-      <div className="personal-activity-heading"><div><h2>Accounts</h2><p className="helper">Balances include linked income, expenses, and transfers.</p></div></div>
-      {balances.length ? <ul>{balances.map(account => <li key={account.id}>
-        <button type="button" className="personal-account-card" disabled={!canEdit} onClick={() => setEditor({ mode: 'account', record: account })}>
-          <span><strong>{account.name}</strong><small>{account.kind === 'credit' ? 'Credit card' : account.kind === 'cash' ? 'Cash' : 'Bank account'}</small></span><strong className={account.balance < 0 ? 'negative' : undefined}>{account.balance < 0 ? '−' : ''}{money(Math.abs(account.balance))}{account.kind === 'credit' ? ' owed' : ''}</strong>
-        </button>
-      </li>)}</ul> : <p className="helper">Add a bank, cash, or credit card account to track its balance.</p>}
-    </section>
     <div className="personal-summary">
       <div className="personal-total">
         <div className="row spread">
@@ -301,11 +292,21 @@ export default function PersonalSpending({ groups, profileId, demo, online, open
       </div>
       <CategoryBreakdown expenses={spending} budgets={budgets} total={total} canEdit={canEdit && available} openBudget={() => setEditor('budget')} />
     </div>
+    <section className="panel personal-accounts">
+      <div className="personal-activity-heading"><div><h2>Accounts</h2><p className="helper">Balances include linked income, expenses, and transfers.</p></div><button type="button" className="button" disabled={!canEdit || !available} onClick={() => setEditor({ mode: 'account' })}><Plus size={15} />Add account</button></div>
+      <details className="personal-account-disclosure" open={!balances.length}>
+        <summary>{balances.length ? `${balances.length} account${balances.length === 1 ? '' : 's'} · Show balances` : 'No accounts yet'}</summary>
+        {balances.length ? <ul>{balances.map(account => <li key={account.id}>
+          <button type="button" className="personal-account-card" disabled={!canEdit} onClick={() => setEditor({ mode: 'account', record: account })}>
+            <span><strong>{account.name}</strong><small>{account.kind === 'credit' ? 'Credit card' : account.kind === 'cash' ? 'Cash' : 'Bank account'}</small></span><strong className={account.balance < 0 ? 'negative' : undefined}>{account.balance < 0 ? '−' : ''}{money(Math.abs(account.balance))}{account.kind === 'credit' ? ' owed' : ''}</strong>
+          </button>
+        </li>)}</ul> : <p className="helper">Add a bank, cash, or credit card account to track its balance.</p>}
+      </details>
+    </section>
     <section className="panel personal-activity">
-      <div className="personal-activity-heading">
-        <h2>Recurring expenses</h2>
-        <button type="button" className="button" disabled={!canEdit} onClick={() => setEditor({ mode: 'recurring' })}><Plus size={16} /> Add recurring expense</button>
-      </div>
+      <details className="personal-recurring-disclosure" open={!recurring.length}>
+        <summary><span>Recurring expenses</span><small>{recurring.length ? `${recurring.length} active` : 'Set up monthly costs'}</small></summary>
+        <button type="button" className="button recurring-add" disabled={!canEdit} onClick={() => setEditor({ mode: 'recurring' })}><Plus size={16} />Add recurring expense</button>
       {recurring.length ? <ul className="personal-transactions">{recurring.map(record => <li key={record.id}>
         <button type="button" className="personal-transaction" disabled={!canEdit} onClick={() => setEditor({ mode: 'recurring', record })}>
           <span className="personal-category-icon"><Repeat size={17} aria-hidden="true" /></span>
@@ -313,8 +314,9 @@ export default function PersonalSpending({ groups, profileId, demo, online, open
           <strong>{money(record.amount)}</strong><ArrowUpRight size={15} aria-hidden="true" />
         </button>
       </li>)}</ul> : <p className="helper">Schedule regular costs such as rent, bills, and subscriptions.</p>}
+      </details>
     </section>
-    <TransactionList entries={entries} source={source} loading={loading} canEdit={canEdit} setSource={setSource} open={openTransaction} addIncome={() => setEditor({ mode: 'income' })} />
+    <TransactionList entries={entries} source={source} loading={loading} canEdit={canEdit} canExport={available && !error} setSource={setSource} open={openTransaction} addIncome={() => setEditor({ mode: 'income' })} exportTransactions={() => exportMonth(month, personalCsv(entries))} />
     {editor === 'budget' && <BudgetForm budgets={budgets} close={() => setEditor(null)} save={async (category, amount) => {
       await saveBudget(category, amount);
       setEditor(null);
