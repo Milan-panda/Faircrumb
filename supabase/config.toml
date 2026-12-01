@@ -2,3 +2,6 @@
 # with asymmetric JWT signing keys. Every privileged action is checked there.
 [functions.admin]
 verify_jwt = false
+
+[functions.push-notifications]
+verify_jwt = false

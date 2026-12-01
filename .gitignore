@@ -12,6 +12,8 @@ supabase/.env.admin
 
 # Local CLI management credentials; never deploy as Edge Function secrets.
 .env.deploy.local
+supabase/.env.push.local
+supabase/.env.push-setup.sql
 
 # Personal Docs
 docs/

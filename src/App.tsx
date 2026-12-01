@@ -3,6 +3,7 @@ import { Bell, ArrowDownLeft, ArrowDownToLine, ArrowLeft, ArrowRight, ArrowUpRig
 import { registerSW } from './lib/pwa';
 import { usePwaInstall, type InstallController } from './lib/install';
 import { InstallButton, InstallPromotion } from './InstallApp';
+import PushNotificationsSettings from './PushNotificationsSettings';
 import { supabase } from './lib/supabase';
 import { securityStage, type AccountSecurity } from './lib/account-security';
 import { EmailConfirmationRequired } from './lib/password';
@@ -49,10 +50,11 @@ export default function App() {
   const notifications = useNotifications(profile?.id, demo, online);
   const unread = notifications.feed.unread + (notifications.feed.invites?.length ?? 0);
   const admin = useAdminAccess(profile?.id, demo);
-  const [page, setPage] = useState<Page>(() => new URLSearchParams(window.location.search).get('account') === 'setup' ? 'settings' : 'overview');
+  const [page, setPage] = useState<Page>(() => new URLSearchParams(window.location.search).get('notifications') === '1' ? 'notifications' : new URLSearchParams(window.location.search).get('account') === 'setup' ? 'settings' : 'overview');
   const [active, setActive] = useState<string | null>(null);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [editing, setEditing] = useState<Expense | undefined>();
+  const [personalQuickAdd, setPersonalQuickAdd] = useState<{ mode: 'expense' | 'income'; id: number } | undefined>();
   const [detail, setDetail] = useState<{
     group: Group;
     expense: Expense;
@@ -129,6 +131,10 @@ export default function App() {
   function notify(text: string) { setToast(text); }
   function navigate(p: Page) { setPage(p); setActive(null); setSearch(''); setMobile(false); }
   function openExpense() { setEditing(undefined); setDialog(groups.length ? 'expense' : 'group'); }
+  function openPersonalQuickAdd(mode: 'expense' | 'income' = 'expense') {
+    setPersonalQuickAdd({ mode, id: Date.now() });
+    setPage('personal'); setActive(null); setMobile(false);
+  }
   function audit(g: Group, action: string, description: string, details: Partial<Audit> = {}) { return { ...g, audit: [{ id: uid(), at: new Date().toISOString(), actor: profile!.name, action, description, ...details }, ...g.audit] }; }
   function saveExpense(g: Group, e: Expense) {
     try {
@@ -281,7 +287,7 @@ export default function App() {
       </button>
       <div className="workspace-label">YOUR LITTLE CORNER</div>
       <nav aria-label="Main navigation">{navItems.map(({ id, label, icon: Icon }) => <button type="button" key={id} className={`nav-item ${page === id && !group ? 'active' : ''}`} onClick={() => navigate(id)}>
-        <Icon size={19} />{label}{id === 'groups' && <span className="nav-count">{groups.length}</span>}{id === 'analytics' && <span className="new-badge">FREE</span>}</button>)}{admin.allowed && <button type="button" className={`nav-item ${page === 'admin' ? 'active' : ''}`} onClick={() => navigate('admin')}>
+        <Icon size={19} />{label}{id === 'groups' && <span className="nav-count">{groups.length}</span>}</button>)}{admin.allowed && <button type="button" className={`nav-item ${page === 'admin' ? 'active' : ''}`} onClick={() => navigate('admin')}>
           <ShieldCheck size={19} />Admin</button>}</nav>
       <div className="sidebar-line" />
       <div className="row spread workspace-label">
@@ -295,13 +301,6 @@ export default function App() {
         <span>{g.name}</span>
       </button>)}</div>
       <div className="sidebar-bottom">
-        <div className="free-note">
-          <Leaf size={21} />
-          <strong>Good times. Zero fees.</strong>
-          <p>No daily limits. No premium.<br />Just your people.</p>
-          <span>FREE FOREVER <Sparkles size={12} />
-          </span>
-        </div>
         <button type="button" className={`nav-item ${page === 'settings' ? 'active' : ''}`} onClick={() => navigate('settings')}>
           <Settings size={19} />Settings</button>
         <button type="button" className="profile-button" onClick={() => navigate('settings')}>
@@ -383,7 +382,7 @@ export default function App() {
       </div>}
       <main id="main" className="main-content" data-view={`${page}:${active || 'all'}`}>
         <div className="view-content" key={`${page}:${active || 'all'}`}>
-          {page === 'personal' ? <Suspense fallback={<p role="status">Opening personal spending…</p>}><PersonalSpending key={profile.id} groups={groups} profileId={profile.id} demo={demo} online={online}
+          {page === 'personal' ? <Suspense fallback={<p role="status">Opening personal spending…</p>}><PersonalSpending key={profile.id} groups={groups} profileId={profile.id} demo={demo} online={online} quickAdd={personalQuickAdd} onQuickAddConsumed={() => setPersonalQuickAdd(undefined)}
             exportMonth={(month, csv) => download(`personal-spending-${month}.csv`, csv)}
             openGroupExpense={(target, expense) => { setDetail({ group: target, expense }); setConfirmDelete(false); setDialog('detail'); }} /></Suspense>
           : page === 'notifications' ? <NotificationsPage controller={notifications} respond={respondToInvite} online={online} demo={demo} open={async n => {
@@ -473,6 +472,8 @@ export default function App() {
                 <Plus size={17} />New group</button>
               <button type="button" className="button primary" onClick={openExpense}>
                 <Plus size={18} />Add expense</button>
+              {page === 'overview' && <button type="button" className="button" onClick={() => openPersonalQuickAdd()}>
+                <Plus size={17} />Personal expense</button>}
             </>} />}
             <div className="balance-grid">
               <div className="balance-card net">
@@ -608,13 +609,6 @@ export default function App() {
                   <button type="button" className="panel-bottom-link" onClick={() => setPage('analytics')}>Explore your insights <ArrowUpRight size={15} />
                   </button>
                 </section>
-                <div className="gentle-note">
-                  <span>✳</span>
-                  <div>
-                    <strong>Split the bill.<br />Keep the good vibes.</strong>
-                    <p>Every feature is free.<br />That’s the whole idea.</p>
-                  </div>
-                </div>
               </aside>
             </div>
           </>}
@@ -629,7 +623,7 @@ export default function App() {
     <nav className="bottom-nav" aria-label="Mobile navigation">{navItems.filter(i => i.id !== 'activity').map(({ id, label, icon: Icon }) => <button type="button" key={id} className={page === id ? 'active' : ''} onClick={() => navigate(id)}>
       <Icon size={20} />
       <span>{label === 'Your groups' ? 'Groups' : label}</span>
-    </button>)}{page !== 'personal' && <button type="button" className="mobile-add" aria-label="Add expense" onClick={openExpense}>
+    </button>)}{page !== 'personal' && <button type="button" className="mobile-add" aria-label="Add expense" onClick={page === 'overview' ? () => openPersonalQuickAdd() : openExpense}>
         <Plus size={23} />
       </button>}
     </nav>
@@ -1030,6 +1024,7 @@ function SettingsPage({ security, refreshAccount, profile, demo, online, pending
       </section>
       <div className="form-stack">
         <ThemeSettings />
+        <PushNotificationsSettings profileId={profile.id} demo={demo} online={online} />
         <section className="panel settings-panel">
           <h3>Your data belongs to you.</h3>
           <p className="helper">Export your groups and Personal data as JSON. Restore merges records that are missing and keeps current records when IDs overlap.</p>

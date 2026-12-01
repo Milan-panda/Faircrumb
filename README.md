@@ -18,7 +18,7 @@ Open the URL printed by Vite. Without Supabase credentials, select **Explore the
 
 1. Create a fresh Supabase project. Apply all SQL files in `supabase/migrations/` in filename order.
 2. Enable email/password Auth and **Confirm email**. Disable anonymous sign-ins. Set the minimum password length to 12 and configure the confirmation email sender, Site URL and allowed redirect URLs for your app.
-3. Set `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` in `.env.local` using the fresh project’s URL and publishable key.
+3. Set `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_WEB_PUSH_PUBLIC_KEY` in `.env.local` using the project URL, publishable key, and Web Push VAPID public key.
 4. Restart Vite. Create an account with your name, email and password, then verify the email. You can add a username later in Settings.
 5. Create a group, invite someone by email and copy the link to share. The recipient can also accept or decline in Notifications after verifying the invited address.
 
@@ -32,7 +32,7 @@ The included `vercel.json` configures Vite, dependency installation, the full pr
 
 1. Complete **Connect Supabase** above, including both migrations and Auth settings.
 2. From this project directory, run `npx vercel@latest login`, then `npx vercel@latest`. Follow the prompts to create/link a Vercel project. The initial preview can run in demo mode until environment variables are configured. A Git repository is not required for CLI deployment.
-3. In that project's Vercel dashboard, open **Settings → Environment Variables**. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_PUBLISHABLE_KEY` for Production and Preview. Use the Supabase project's public publishable key, never a secret/service-role key. These values are compiled into the browser bundle.
+3. In that project's Vercel dashboard, open **Settings → Environment Variables**. Add `VITE_SUPABASE_URL`, `VITE_SUPABASE_PUBLISHABLE_KEY`, and `VITE_WEB_PUSH_PUBLIC_KEY` for Production and Preview. Use the Supabase project's public publishable key, never a secret/service-role key. These values are compiled into the browser bundle.
 4. Run `npx vercel@latest --prod` from this directory. Environment-variable changes require a new deployment; they do not change an existing bundle.
 5. Set the resulting production HTTPS URL as the Supabase Authentication Site URL. If you later add a custom domain, update it to that domain.
 6. Verify on the live URL: create a profile, set a password, sign in on a second device, create a group and expense, upload a receipt, and check changes appear on the other device. Install the PWA on a supported device and reopen it offline after an online visit.
@@ -120,8 +120,26 @@ Recurring expenses appear once a month on the original day or the last day of sh
 
 Account tracking requires `supabase/migrations/202611300001_personal_accounts.sql`. Fresh installations apply it with the other migrations in filename order. Existing Supabase projects should apply this migration once before deploying the account-enabled frontend. Settings can export groups and Personal data to a JSON backup and merge a backup into the same profile. Matching IDs keep the current record; missing records are restored. Online backups read all Personal data from Supabase; offline backups include Personal data cached on that device.
 
-### In-app expense notifications
+### Expense notifications
 
 The header bell shows unread updates, including on mobile. New expenses create one backend notification per included participant other than the author; zero-share/nonpaying members and settlements are excluded. Users can view expenses and mark individual or all updates as read. Updates arrive through Supabase Realtime while the app is open and are fetched again on reconnect/focus, with a periodic fallback. Offline expense notifications are created after successful sync. Edits, restored expenses and sync retries do not create duplicate notifications. Existing historical expenses are not backfilled.
 
-Apply `supabase/migrations/202610250003_notifications.sql` once in Supabase SQL Editor (after earlier migrations), then deploy the updated frontend. No new secrets or Edge Functions are required. The migration enables the notifications table in `supabase_realtime` and enforces recipient-only access. These are in-app updates; OS notifications while the PWA is closed require a separate Web Push feature. The inbox displays the latest 100 updates and its unread count includes all unread records.
+Apply `supabase/migrations/202610250003_notifications.sql` once in Supabase SQL Editor (after earlier migrations), then deploy the updated frontend. The migration enables the notifications table in `supabase_realtime` and enforces recipient-only access. The inbox displays the latest 100 updates and its unread count includes all unread records.
+
+Web Push alerts are opt-in per device in **Settings → Push notifications**. They are sent only to other included group members; the person adding the expense, settlements, and zero-share members are excluded. The browser must support Push API and notifications, and the app must be served over HTTPS (localhost is suitable for local development). Each device subscription is private to its profile and expired subscriptions are removed after delivery fails.
+
+Before applying `supabase/migrations/202612010003_web_push_notifications.sql`, generate a VAPID key pair (for example, `npx web-push generate-vapid-keys`) and a separate random webhook secret (`openssl rand -hex 32`). Keep the VAPID private key and webhook secret server-side. Enable Supabase Vault if it is not already enabled, then store the project URL and webhook secret using the SQL Editor:
+
+```sql
+select vault.create_secret('https://YOUR_PROJECT_REF.supabase.co', 'project_url');
+select vault.create_secret('YOUR_RANDOM_WEBHOOK_SECRET', 'push_webhook_secret');
+```
+
+Apply the new migration, then deploy the Edge Function and set its server secrets:
+
+```bash
+supabase functions deploy push-notifications
+supabase secrets set --env-file supabase/.env.push.local
+```
+
+Use your own generated values in the SQL and environment file, and replace the example VAPID subject with a contact email you control. Set `VITE_WEB_PUSH_PUBLIC_KEY` to the same VAPID public key in `.env.local` and the frontend hosting environment, then rebuild/redeploy the frontend. Users can enable push separately on each browser or installed device. For Vercel, set this environment variable before deploying so it is included in the client build.

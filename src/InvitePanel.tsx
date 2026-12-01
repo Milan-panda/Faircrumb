@@ -111,8 +111,8 @@ export default function InvitePanel({ groupId, enabled }: { groupId: string; ena
       <div className="row"><button type="button" className="button" onClick={() => void copy(url)}><Copy size={15} />{copied ? 'Copied' : 'Copy invite link'}</button>
         <button type="button" className="button primary" onClick={() => void share(url, invite.email)}><Share2 size={15} />Share invite</button></div>
     </div>}
-    {!!links.length && <div className="invite-links">
-      <h3>Invitations you sent</h3>
+    {!!links.length && <details className="invite-links">
+      <summary>Invitations you sent <span>({links.length})</span></summary>
       {links.map(link => <div className="invite-link-row" key={link.id}>
         <span>{link.email} · {link.status}<small>Expires {new Date(link.expiresAt).toLocaleDateString()}</small></span>
         {link.status === 'active' && localTokens[link.id] && <>
@@ -132,6 +132,6 @@ export default function InvitePanel({ groupId, enabled }: { groupId: string; ena
           if (invite?.id === link.id) setInvite(null);
         })}>Revoke</button>}
       </div>)}
-    </div>}
+    </details>}
   </div>;
 }

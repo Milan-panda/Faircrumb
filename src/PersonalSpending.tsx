@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowDownToLine, ArrowLeftRight, ArrowUpRight, FolderHeart, LockKeyhole, Plus, Repeat, Wallet } from 'lucide-react';
 import { Empty, Field, Modal } from './components';
 import { categories, categoryIcons, cents, localDate, money, uid, type Expense, type Group } from './lib/domain';
@@ -217,18 +217,27 @@ function TransactionList({ entries, source, loading, canEdit, setSource, open, a
   </section>;
 }
 
-export default function PersonalSpending({ groups, profileId, demo, online, openGroupExpense, exportMonth }: {
+export default function PersonalSpending({ groups, profileId, demo, online, openGroupExpense, exportMonth, quickAdd, onQuickAddConsumed }: {
   groups: Group[];
   profileId: string;
   demo: boolean;
   online: boolean;
   openGroupExpense: (group: Group, expense: Expense) => void;
   exportMonth: (month: string, csv: string) => void;
+  quickAdd?: { mode: 'expense' | 'income'; id: number };
+  onQuickAddConsumed?: () => void;
 }) {
   const today = localDate();
   const [month, setMonth] = useState(today.slice(0, 7));
   const [source, setSource] = useState<Source>('all');
   const [editor, setEditor] = useState<Editor | 'budget' | null>(null);
+  const handledQuickAdd = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    if (!quickAdd || handledQuickAdd.current === quickAdd.id) return;
+    handledQuickAdd.current = quickAdd.id;
+    setEditor({ mode: quickAdd.mode });
+    onQuickAddConsumed?.();
+  }, [quickAdd, onQuickAddConsumed]);
   const { expenses, budgets, accounts, transfers, loading, available, canEdit: dataCanEdit, pending, error, retry, change, saveBudget, saveAccount, deleteAccount, saveTransfer } = usePersonalExpenses(profileId, demo, online, month);
   const entries = monthlySpending(expenses, groups, profileId, month, accounts, transfers);
   const spending = entries.filter(entry => entry.source !== 'transfer' && !isIncome(entry));

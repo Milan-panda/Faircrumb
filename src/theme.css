@@ -244,6 +244,8 @@ textarea:focus, textarea:focus-visible, textarea:active {
 .invite-result > small { color:var(--text-secondary); }
 .invite-result .row { flex-wrap:wrap; }
 .invite-links { display:flex; flex-direction:column; gap:12px; }
+.invite-links > summary { cursor:pointer; font-size:13px; font-weight:650; color:var(--text); }
+.invite-links > summary span { color:var(--text-secondary); font-weight:500; }
 .invite-links > div { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; padding:12px 0; border-bottom:1px solid var(--line); font-size:11px; }
 .invite-links > div > span { display:grid; gap:4px; min-width:140px; }
 .invite-links > div > span small { color:var(--text-secondary); }
