@@ -4,6 +4,7 @@ import { registerSW } from './lib/pwa';
 import { usePwaInstall, type InstallController } from './lib/install';
 import { InstallButton, InstallPromotion } from './InstallApp';
 import PushNotificationsSettings from './PushNotificationsSettings';
+import PushPromptBanner from './PushPromptBanner';
 import { supabase } from './lib/supabase';
 import { securityStage, type AccountSecurity } from './lib/account-security';
 import { EmailConfirmationRequired } from './lib/password';
@@ -382,6 +383,7 @@ export default function App() {
       </div>}
       <main id="main" className="main-content" data-view={`${page}:${active || 'all'}`}>
         <div className="view-content" key={`${page}:${active || 'all'}`}>
+          {page === 'overview' && <PushPromptBanner profileId={profile.id} demo={demo} online={online} openSettings={() => navigate('settings')} notify={notify} />}
           {page === 'personal' ? <Suspense fallback={<p role="status">Opening personal spending…</p>}><PersonalSpending key={profile.id} groups={groups} profileId={profile.id} demo={demo} online={online} quickAdd={personalQuickAdd} onQuickAddConsumed={() => setPersonalQuickAdd(undefined)}
             exportMonth={(month, csv) => download(`personal-spending-${month}.csv`, csv)}
             openGroupExpense={(target, expense) => { setDetail({ group: target, expense }); setConfirmDelete(false); setDialog('detail'); }} /></Suspense>

@@ -16,11 +16,13 @@ export default function PushNotificationsSettings({ profileId, demo, online }: {
   }, []);
   const configured = pushConfigured();
   const supported = pushSupport();
+  const permissionBlocked = supported && Notification.permission === 'denied';
   const unavailable = demo || !online || !configured || !supported;
   const status = demo ? 'Push notifications are available for signed-in accounts.'
     : !supported ? 'This browser does not support web push notifications.'
       : !configured ? 'Push notifications are not configured for this deployment yet.'
-        : !online ? 'Connect to the internet to manage push notifications.'
+      : !online ? 'Connect to the internet to manage push notifications.'
+        : permissionBlocked ? 'Notifications are blocked by your browser. Allow them for faircrumb in site settings, then try again.'
           : enabled ? 'This device will receive alerts when a new group expense includes you.'
             : 'Allow this device to show alerts when a new group expense includes you.';
   async function toggle() {

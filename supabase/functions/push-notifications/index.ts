@@ -28,7 +28,7 @@ Deno.serve(async request => {
   webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
   const db = createClient(supabaseUrl, serviceRoleKey, { auth: { persistSession: false, autoRefreshToken: false } });
   const { data: notification, error: notificationError } = await db.from('notifications')
-    .select('id,recipient_id,actor_name,group_name,description')
+    .select('id,recipient_id,actor_name,group_name,description,amount,share')
     .eq('id', notificationId).maybeSingle();
   if (notificationError) return Response.json({ error: notificationError.message }, { status: 500 });
   if (!notification) return Response.json({ delivered: 0 });
@@ -37,9 +37,12 @@ Deno.serve(async request => {
     .select('endpoint,p256dh,auth').eq('profile_id', notification.recipient_id);
   if (subscriptionError) return Response.json({ error: subscriptionError.message }, { status: 500 });
 
+  const formatINR = (paise: number) => new Intl.NumberFormat('en-IN', {
+    style: 'currency', currency: 'INR', maximumFractionDigits: 2,
+  }).format(paise / 100);
   const message = JSON.stringify({
     title: 'New group expense',
-    body: `${notification.actor_name} added ${notification.description} in ${notification.group_name}.`,
+    body: `${notification.actor_name} added ${notification.description} in ${notification.group_name} · ${formatINR(notification.amount)} total · your share ${formatINR(notification.share)}.`,
     url: '/?notifications=1',
     tag: `faircrumb-expense-${notification.id}`,
   });
